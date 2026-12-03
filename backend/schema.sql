@@ -2,7 +2,7 @@
 -- Esquema de Base de Datos - Sistema Web Pizzería Muñeco
 -- Motor: PostgreSQL (Supabase)
 -- Proyecto de Titulación - Ingeniería de Sistemas
--- Base histórica: aplicar después 001 a 005, en orden. 005 retira el rol antiguo.
+-- Base histórica: aplicar después 001 a 012, en orden. 005 retira el rol antiguo.
 -- ==========================================================
 
 -- 1. TABLA: categorias

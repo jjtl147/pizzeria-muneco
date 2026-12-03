@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import time
 
 ROOT=Path(__file__).resolve().parents[3]
@@ -13,6 +14,9 @@ env={**os.environ,'TEST_TOOLS_PATH':TOOLS,'VITE_API_URL':'http://127.0.0.1:5059'
 
 def esperar(puerto):
     for _ in range(60):
+        for proceso in procesos:
+            if proceso.poll() is not None:
+                raise RuntimeError(f'Un servidor de pruebas terminó antes de iniciar. Revise {TEMP}.')
         try:
             with socket.create_connection(('127.0.0.1',puerto),timeout=1): return
         except OSError: time.sleep(0.5)
@@ -27,7 +31,7 @@ try:
     iniciar([str(ROOT/'backend/venv/bin/python'),'backend/tests/e2e/server.py'],'flask'); esperar(5059)
     iniciar(['pnpm','dev','--host','127.0.0.1','--port','5179','--strictPort'],'vite',ROOT/'frontend'); esperar(5179)
     resultado=subprocess.run(['node',TOOLS+'/node_modules/@playwright/test/cli.js','test',
-        '--config',str(ROOT/'frontend/tests/playwright.config.cjs')],cwd=ROOT,env=env)
+        '--config',str(ROOT/'frontend/tests/playwright.config.cjs'), *sys.argv[1:]],cwd=ROOT,env=env)
     raise SystemExit(resultado.returncode)
 finally:
     for p in reversed(procesos):

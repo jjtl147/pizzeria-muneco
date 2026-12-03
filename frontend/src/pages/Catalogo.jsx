@@ -1,57 +1,17 @@
-import Row from 'react-bootstrap/Row'
-import Col from 'react-bootstrap/Col'
-import Spinner from 'react-bootstrap/Spinner'
-import Alert from 'react-bootstrap/Alert'
-import Button from 'react-bootstrap/Button'
+import { Row, Col, Spinner, Alert, Button } from 'react-bootstrap'
 import useProductos from '../hooks/useProductos'
 import ProductCard from '../components/ProductCard'
 import { agruparProductos } from '../utils/formato'
 
-function Catalogo() {
+export default function Catalogo() {
   const { productos, cargando, error, reintentarCarga } = useProductos()
-
-  return (
-    <div className="py-4">
-      <h2 className="mb-4 text-center">Nuestro menú</h2>
-
-      {/* 1. Estado de Carga (Spinner) */}
-      {cargando && (
-        <div className="text-center py-5">
-          <Spinner animation="border" variant="primary" role="status">
-            <span className="visually-hidden">Cargando productos...</span>
-          </Spinner>
-          <p className="mt-3 text-muted">Cargando nuestro menú artesanal...</p>
-        </div>
-      )}
-
-      {/* 2. Estado de Error */}
-      {error && !cargando && (
-        <Alert variant="danger" className="text-center my-4">
-          <Alert.Heading>Error al cargar el menú</Alert.Heading>
-          <p className="mb-3">{error}</p>
-          <Button variant="outline-danger" size="sm" onClick={reintentarCarga}>
-            Reintentar
-          </Button>
-        </Alert>
-      )}
-
-      {/* 3. Catálogo vacío */}
-      {!cargando && !error && productos.length === 0 && (
-        <Alert variant="info" className="text-center my-4">
-          No hay productos disponibles en este momento. Vuelve a consultar más tarde.
-        </Alert>
-      )}
-
-      {/* 4. Grid de Productos (cuando existen datos) */}
-      {!cargando && !error && productos.length > 0 && (
-        <Row xs={1} sm={2} md={3} lg={4} className="g-4">
-          {agruparProductos(productos).map((variantes) => (
-            <Col key={variantes[0].id}><ProductCard variantes={variantes} /></Col>
-          ))}
-        </Row>
-      )}
-    </div>
-  )
+  const grupos = agruparProductos(productos)
+  return <div className="catalog-page">
+    <header className="menu-header"><div><p className="section-kicker">La carta de Muñeco</p><h1>¿Qué se te antoja hoy?</h1><p>Elige tu favorito, encuentra tu tamaño y arma un buen plan.</p></div><span className="menu-seal" aria-hidden="true">Elige.<br />Comparte.<br /><em>Disfruta.</em></span></header>
+    <div className="menu-toolbar"><h2>Nuestro menú</h2>{!cargando && !error && <span>{grupos.length} {grupos.length === 1 ? 'opción para elegir' : 'opciones para elegir'}</span>}</div>
+    {cargando && <div className="loading-state"><Spinner animation="border" variant="primary" role="status"><span className="visually-hidden">Cargando productos...</span></Spinner><p>Cargando nuestro menú...</p></div>}
+    {error && !cargando && <Alert variant="danger" className="my-4"><Alert.Heading>Error al cargar el menú</Alert.Heading><p>{error}</p><Button variant="outline-danger" onClick={reintentarCarga}>Reintentar</Button></Alert>}
+    {!cargando && !error && productos.length === 0 && <Alert variant="info" className="my-4">No hay productos disponibles en este momento. Vuelve a consultar más tarde.</Alert>}
+    {!cargando && !error && productos.length > 0 && <Row xs={1} sm={2} lg={3} xl={4} className="g-4">{grupos.map((variantes) => <Col key={variantes[0].id}><ProductCard variantes={variantes} productos={productos} /></Col>)}</Row>}
+  </div>
 }
-
-export default Catalogo

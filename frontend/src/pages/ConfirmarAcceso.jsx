@@ -1,20 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Alert, Button, Card, Form } from 'react-bootstrap'
 import { useAuth } from '../context/AuthContext'
 import api, { mensajeError } from '../services/api'
 
-// Supabase Auth usa el flujo implícito al solicitar enlaces desde Flask.
-// Los tokens solo se reciben en el fragmento, nunca en query ni en logs HTTP.
+// Los tokens de sesión llegan en el fragmento. Las plantillas con token_hash
+// intercambian el hash de un solo uso en Flask; la URL se limpia al entrar.
 export default function ConfirmarAcceso({ recuperacion = false }) {
-  const { aceptarSesion, cerrarSesion } = useAuth()
+  const { usuario, aceptarSesion, cerrarSesion } = useAuth()
   const navigate = useNavigate()
   const [enlace] = useState(() => {
     const params = new URLSearchParams(window.location.hash.slice(1))
+    const query = new URLSearchParams(window.location.search)
     return { token: params.get('access_token'), refresh_token: params.get('refresh_token'),
       expires_at: Math.floor(Date.now() / 1000) + Number(params.get('expires_in') || 3600),
-      tipo: params.get('type'), error: params.has('error') || params.has('error_code') }
+      token_hash: query.get('token_hash'), tipo: params.get('type') || query.get('type'),
+      error: params.has('error') || params.has('error_code') || query.has('error') || query.has('error_code') }
   })
+  const comprobacion = useRef(null)
+  const [sesionEnlace, setSesionEnlace] = useState(null)
   const [listo, setListo] = useState(false)
   const [error, setError] = useState('')
   const [password, setPassword] = useState('')
@@ -23,11 +27,19 @@ export default function ConfirmarAcceso({ recuperacion = false }) {
   useEffect(() => {
     window.history.replaceState(null, '', window.location.pathname)
     let vigente = true
-    if (enlace.error || !enlace.token || !enlace.refresh_token || (recuperacion && enlace.tipo !== 'recovery')) {
+    if (enlace.error || (!enlace.token_hash && (!enlace.token || !enlace.refresh_token)) || (recuperacion && enlace.tipo !== 'recovery')) {
       // No usar una sesión antigua para sustituir un enlace inválido.
       return () => { vigente = false }
     }
-    aceptarSesion(enlace).then(() => { if (vigente) setListo(true) })
+    // Reutilizar la promesa evita consumir dos veces el enlace en StrictMode.
+    if (!comprobacion.current) comprobacion.current = (async () => {
+      const sesion = enlace.token_hash
+        ? (await api.post('/api/auth/verificar-enlace', { token_hash: enlace.token_hash, tipo: enlace.tipo })).data
+        : enlace
+      const cuenta = await aceptarSesion(sesion)
+      return { ...sesion, usuarioId: cuenta.id }
+    })()
+    comprobacion.current.then((sesion) => { if (vigente) { setSesionEnlace(sesion); setListo(true) } })
       .catch(() => { if (vigente) setError('El enlace venció o no es válido. Solicita uno nuevo.') })
     return () => { vigente = false }
     // Procesar únicamente el enlace recibido al entrar a esta página.
@@ -36,15 +48,16 @@ export default function ConfirmarAcceso({ recuperacion = false }) {
   async function guardar(e) {
     e.preventDefault(); setError('')
     if (password !== confirmacion) { setError('Las contraseñas no coinciden.'); return }
+    if (usuario?.id !== sesionEnlace?.usuarioId) { setError('La sesión cambió. Abre nuevamente el enlace de recuperación.'); return }
     setOcupado(true)
     try {
-      await api.put('/api/auth/password', { password }, { headers: { Authorization: `Bearer ${enlace.token}` } })
+      const { data } = await api.put('/api/auth/password', { password })
       cerrarSesion()
-      navigate('/login', { replace: true, state: { mensaje: 'Contraseña actualizada. Inicia sesión con la nueva contraseña.' } })
+      navigate('/login', { replace: true, state: { mensaje: data.mensaje } })
     } catch (err) { setError(mensajeError(err)) } finally { setOcupado(false) }
   }
-  const invalido = enlace.error || !enlace.token || !enlace.refresh_token || (recuperacion && enlace.tipo !== 'recovery')
-  return <Card className="mx-auto my-4" style={{ maxWidth: 500 }}><Card.Body>
+  const invalido = enlace.error || (!enlace.token_hash && (!enlace.token || !enlace.refresh_token)) || (recuperacion && enlace.tipo !== 'recovery')
+  return <Card className="auth-card mx-auto my-4" style={{ maxWidth: 500 }}><Card.Body>
     <h1 className="h3">{recuperacion ? 'Nueva contraseña' : 'Confirmar correo'}</h1>
     {(error || invalido) && <Alert variant="danger">{error || 'El enlace no es válido. Solicita uno nuevo.'}</Alert>}
     {!error && !invalido && !listo && <p>Comprobando enlace...</p>}

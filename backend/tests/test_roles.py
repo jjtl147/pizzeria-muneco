@@ -35,7 +35,8 @@ class RolesTests(unittest.TestCase):
         permisos = {'/api/pedidos': {'ADMINISTRADOR', 'VENDEDOR'}, '/api/ventas': {'ADMINISTRADOR', 'VENDEDOR'},
             '/api/pedidos/mis-pedidos': {'CLIENTE'}, '/api/inventario': {'ADMINISTRADOR'},
             '/api/admin/productos': {'ADMINISTRADOR'}, '/api/admin/categorias': {'ADMINISTRADOR'},
-            '/api/usuarios': {'ADMINISTRADOR'}, '/api/reportes/ventas': {'ADMINISTRADOR'}, '/api/integraciones': {'ADMINISTRADOR'}}
+            '/api/usuarios': {'ADMINISTRADOR'}, '/api/reportes/ventas': {'ADMINISTRADOR'}, '/api/integraciones': {'ADMINISTRADOR'},
+            '/api/insumos': {'ADMINISTRADOR'}}
         for cantidad in (1, 2, 3):
             for roles in itertools.combinations(['CLIENTE', 'VENDEDOR', 'ADMINISTRADOR'], cantidad):
                 for ruta, permitidos in permisos.items():
@@ -47,11 +48,14 @@ class RolesTests(unittest.TestCase):
         rutas = [('POST','/api/productos',{'nombre':'Pizza','precio':10},{'ADMINISTRADOR'}),
             ('POST','/api/categorias',{'nombre':'Pizzas'},{'ADMINISTRADOR'}),
             ('PUT','/api/inventario/1',{'stock_actual':5,'stock_minimo':2},{'ADMINISTRADOR'}),
+            ('POST','/api/insumos',{'nombre':'Harina','unidad':'kg','stock_actual':'5.5','stock_minimo':1},{'ADMINISTRADOR'}),
+            ('PUT','/api/insumos/1',{'nombre':'Harina','unidad':'kg','stock_actual':5,'stock_minimo':1,'version':1},{'ADMINISTRADOR'}),
+            ('PUT','/api/recetas/1',{'version':0,'items':[]},{'ADMINISTRADOR'}),
             ('PUT','/api/usuarios/1/roles',{'roles':['CLIENTE']},{'ADMINISTRADOR'}),
             ('PUT','/api/pedidos/1/estado',{'estado':'EN_PREPARACION'},{'ADMINISTRADOR','VENDEDOR'}),
             ('POST','/api/ventas',{'pedido_id':1,'metodo_pago':'QR'},{'ADMINISTRADOR','VENDEDOR'}),
             ('POST','/api/asistente',{'mensajes':[{'role':'user','content':'Ventas'}]},{'ADMINISTRADOR'}),
-            ('POST','/api/pedidos',{'direccion_entrega':'Calle','items':[{'producto_id':1,'cantidad':1}]},{'CLIENTE'})]
+            ('POST','/api/pedidos',{'modalidad':'PARA_LLEVAR','items':[{'producto_id':1,'cantidad':1}]},{'CLIENTE'})]
         for rol in ['CLIENTE','VENDEDOR','ADMINISTRADOR']:
             for metodo,ruta,datos,permitidos in rutas:
                 with self.subTest(rol=rol,ruta=ruta):

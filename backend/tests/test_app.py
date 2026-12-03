@@ -30,7 +30,7 @@ class BackendTests(unittest.TestCase):
         return {'Authorization': 'Bearer token-supabase-de-prueba'}
 
     def pedido(self, **campos):
-        data = {'direccion_entrega': 'Calle 1', 'items': [{'producto_id': 2, 'cantidad': 1}]}
+        data = {'modalidad': 'PARA_LLEVAR', 'items': [{'producto_id': 2, 'cantidad': 1}]}
         data.update(campos)
         return self.client.post('/api/pedidos', json=data, headers=self.headers())
 
@@ -59,6 +59,15 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(self.pedido(items=items).status_code, 400)
         self.db.rpc.assert_not_called()
 
+    def test_pago_no_admitido_se_rechaza_antes_de_escribir(self):
+        for metodo in ['TARJETA', 'tarjeta', 'CHEQUE']:
+            self.assertEqual(self.pedido(metodo_pago=metodo).status_code, 400)
+            for ruta, datos in [('/api/ventas', {'items': [{'producto_id': 2, 'cantidad': 1}], 'metodo_pago': metodo}),
+                                ('/api/ventas', {'pedido_id': 5, 'metodo_pago': metodo})]:
+                respuesta = self.client.post(ruta, json=datos, headers=self.headers('VENDEDOR'))
+                self.assertEqual(respuesta.status_code, 400)
+        self.db.rpc.assert_not_called()
+
     def test_precios_invalidos(self):
         for precio in [None, True, [], {}, -1, 'NaN', 'Infinity', 'pizza', '1.001', 100000000]:
             with self.subTest(precio=precio):
@@ -85,8 +94,42 @@ class BackendTests(unittest.TestCase):
         nombre, argumentos = self.db.rpc.call_args.args
         self.assertEqual(nombre, 'crear_pedido_atomico')
         self.assertEqual(argumentos['p_usuario_id'], 1)
+        self.assertEqual(argumentos['p_direccion_entrega'], 'Para llevar')
         self.assertEqual(argumentos['p_items'], [{'producto_id': 2, 'cantidad': 2}])
         self.db.table.assert_not_called()
+
+    def test_modalidad_local_y_valores_invalidos(self):
+        self.db.rpc.return_value.execute.return_value = SimpleNamespace(data={'pedido': {'id': 5}, 'detalles': []})
+        self.assertEqual(self.pedido(modalidad='EN_LOCAL').status_code, 201)
+        self.assertEqual(self.db.rpc.call_args.args[1]['p_direccion_entrega'], 'Consumir en el local')
+        self.db.rpc.reset_mock()
+        for modalidad in ['', 'DOMICILIO', None, 7]:
+            with self.subTest(modalidad=modalidad):
+                self.assertEqual(self.pedido(modalidad=modalidad).status_code, 400)
+        self.assertEqual(self.client.post('/api/pedidos', json={
+            'direccion_entrega': 'Calle 1', 'items': [{'producto_id': 2, 'cantidad': 1}]},
+            headers=self.headers()).status_code, 400)
+        self.db.rpc.assert_not_called()
+
+    def test_observaciones_se_validan_antes_de_crear_pedido_y_se_guardan_atomicamente(self):
+        for valor in [None, 7, {}, 'a' * 501]:
+            self.assertEqual(self.pedido(observaciones=valor).status_code, 400)
+        self.db.rpc.assert_not_called()
+        self.db.rpc.return_value.execute.return_value = SimpleNamespace(data={
+            'pedido': {'id': 5, 'total': 20, 'observaciones': 'Llamar al llegar'}, 'detalles': []})
+        r = self.pedido(observaciones='  Llamar al llegar  ')
+        self.assertEqual(r.status_code, 201)
+        nombre, argumentos = self.db.rpc.call_args.args
+        self.assertEqual(nombre, 'crear_pedido_con_observaciones')
+        self.assertEqual(argumentos['p_observaciones'], 'Llamar al llegar')
+        self.assertEqual(argumentos['p_usuario_id'], 1)
+
+    def test_observaciones_sin_migracion_informan_como_actualizar(self):
+        self.db.rpc.return_value.execute.side_effect = APIError({
+            'code': 'PGRST202', 'message': 'function crear_pedido_con_observaciones not found', 'details': None, 'hint': None})
+        r = self.pedido(observaciones='Llamar')
+        self.assertEqual(r.status_code, 503)
+        self.assertIn('010', r.json['mensaje'])
 
     def test_producto_e_inventario_se_crean_por_rpc(self):
         self.db.rpc.return_value.execute.return_value = SimpleNamespace(data={'id': 2, 'nombre': 'Pizza'})

@@ -24,7 +24,8 @@ export function guardarToken(token) {
   }
 }
 
-const baseURL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/$/, '')
+// Sin URL explícita, /api utiliza el mismo origen que abrió el navegador.
+const baseURL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 const api = axios.create({ baseURL, timeout: 20000 })
 let renovando
 export async function renovarSesion() {
@@ -47,7 +48,7 @@ export async function renovarSesion() {
   return renovando
 }
 api.interceptors.request.use(async (config) => {
-  if (config.url.startsWith('/api/auth/') && config.url !== '/api/auth/perfil') return config
+  if (config.url.startsWith('/api/auth/') && !['/api/auth/perfil', '/api/auth/password'].includes(config.url)) return config
   let token = leerToken()
   const sesion = leerSesion()
   if (!config.headers.Authorization && token && sesion?.expires_at <= Date.now() / 1000 + 30) token = await renovarSesion()

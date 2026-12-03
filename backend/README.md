@@ -1,5 +1,18 @@
 # Backend de Pizzería Muñeco
 
+Último ajuste: reportes de ventas para comparar períodos, revisar productos con
+cero ventas y consultar ingresos mensuales. En una base actualizada hasta 012,
+aplicar únicamente `migrations/013_reportes_decisiones.sql`. Conserva ventas,
+pedidos y catálogo existentes. Para revisar las trece migraciones, copiar completo
+[`diagnosticos/verificar_migraciones.sql`](diagnosticos/verificar_migraciones.sql)
+en Supabase → SQL Editor y ejecutar con el rol postgres. Devuelve una fila por
+migración, con estado, comprobaciones y cambios pendientes. Solo consulta datos
+de estructura y configuración del bucket. Infiere los cambios presentes; no es
+un historial de ejecución ni una auditoría completa de permisos. Si marca REVISAR,
+revisar los elementos indicados antes de repetir una migración parcialmente aplicada.
+Ver [cambios, pruebas y activación](../CIERRE_SISTEMA.md). En una base existente
+actualizada hasta 009, aplicar únicamente `migrations/010_observaciones_pedido.sql`.
+
 ## Instalación en una base existente
 
 1. Reactivar el proyecto Supabase si está pausado.
@@ -16,7 +29,11 @@
 8. Comprobar tamaños e inventario. Los pedidos antiguos con
    `stock_descontado=NULL` requieren conciliación antes de cancelarlos.
 
-En una base nueva ejecutar `schema.sql` y después 001, 002, 003, 004 y 005.
+Para el inventario de insumos y las recetas, aplicar después
+`migrations/006_insumos_recetas.sql` una vez. Consultar [INSUMOS.md](INSUMOS.md)
+para el alcance, las decisiones confirmadas y el uso del reporte semanal.
+
+En una base nueva ejecutar `schema.sql` y después las migraciones 001–013 en orden.
 No se han ejecutado 003 ni 004 automáticamente en tu proyecto real.
 
 Supabase Auth gestiona credenciales, verificación de correo y sesiones. Flask
@@ -98,7 +115,8 @@ las de todos en el periodo. Un vendedor no puede consultar reportes, administrar
 productos/categorías, modificar stock, asignar roles ni usar el asistente.
 Una cuenta que tenga ADMINISTRADOR conserva esos permisos aunque también tenga
 VENDEDOR. Los pedidos operativos y el catálogo conservan su carga automática.
-Las herramientas del asistente mantienen el resumen de siete días.
+Las herramientas del asistente permiten seleccionar fechas explícitas para ventas
+y una semana de lunes a domingo para consumo de insumos.
 
 Estos filtros no requieren cambios de esquema ni una migración SQL nueva.
 
@@ -109,10 +127,13 @@ el tamaño y el precio al comprar, aunque el producto cambie posteriormente.
 El flujo normal es PENDIENTE → EN_PREPARACION → EN_CAMINO → ENTREGADO.
 Se puede cancelar antes de ENTREGADO; la transacción devuelve stock una sola vez.
 Pedidos terminales no se reabren. Los cobros se registran sobre pedidos ENTREGADOS
-con método EFECTIVO, QR o TARJETA, sin procesar pagos bancarios.
+con método EFECTIVO o QR, sin procesar pagos bancarios.
 La venta en local hace pedido, descuento de stock y cobro en una sola transacción.
 Los reportes agregan ventas cobradas. El consumo refleja productos de pedidos no
 cancelados, no ingredientes. Los límites de fechas usan America/La_Paz.
+La migración 013 añade el ranking completo de productos activos, incluidos los
+que registraron cero ventas. El panel permite comparar dos períodos de igual
+duración y consultar pagos, días de la semana y meses de un año.
 
 ## Integraciones opcionales
 
@@ -122,13 +143,16 @@ Permanecen desactivadas hasta configurarlas en `.env`.
   Configurar `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` y `TELEGRAM_ENABLED=1`.
   Se notifican pedidos nuevos y stock bajo. Un fallo del envío no revierte una
   compra ya confirmada. Los envíos son de mejor esfuerzo, sin cola de reintentos.
-- Asistente: la implementación preparada usa OpenAI Responses por HTTP con
-  `httpx`. Elegir un modelo que admita function calling; configurar
-  `OPENAI_API_KEY`, `OPENAI_MODEL` y `ASSISTANT_ENABLED=1`.
-  Solo ADMINISTRADOR puede usarlo. Sus herramientas leen catálogo, inventario y
-  reportes de siete días; no modifican registros ni aceptan SQL del modelo.
-  Consulta de catálogo/inventario limitada a 100 filas, indicada a la herramienta.
-  Para otro proveedor se debe adaptar `integrations.responder_asistente`.
+- Asistente: GroqCloud por HTTP con `httpx`. Configurar `GROQ_API_KEY`,
+  `GROQ_MODEL` y `ASSISTANT_ENABLED=1`. Solo ADMINISTRADOR puede usarlo.
+  Las herramientas leen catálogo, inventario de productos e insumos, ventas por
+  fechas y consumo semanal; no modifican registros ni aceptan SQL del modelo.
+  Los resultados se paginan en veinte filas y se indica si hay más registros.
+- Consultas Telegram: vincular el chat privado del propietario con su perfil
+  ADMINISTRADOR mediante `TELEGRAM_CHAT_ID` y `TELEGRAM_ADMIN_ID`. Ejecutar
+  `venv/bin/python telegram_bot.py` en otra terminal. No necesita una URL pública
+  para pruebas locales. La configuración completa y la aceptación están en
+  [ASISTENTE_TELEGRAM.md](ASISTENTE_TELEGRAM.md).
 
 No se enviaron notificaciones ni se consumió la API del LLM durante las pruebas.
 
@@ -167,9 +191,13 @@ Esta prueba comprueba React → Axios → Flask → PostgreSQL mediante un adapt
 local de prueba. Incluye migración al primer login, renovación y recuperación
 con Auth simulado. No comprueba PostgREST, envío de correo ni Storage real.
 `tests/supabase_auth.sql` prueba el trigger en un esquema Auth aislado; no debe
-ejecutarse en producción. El runner aplica las migraciones hasta 005 y vuelve
+ejecutarse en producción. El runner aplica las migraciones hasta 013 y vuelve
 a probar la autorización y vinculación de Auth sin la columna heredada. La
 prueba SQL compara los datos antes/después de limpiar para detectar pérdidas.
+Cada recorrido de navegador reinicia únicamente su base de pruebas; los resultados
+no dependen del orden de archivos. Las rutas de reinicio e imágenes simuladas se
+definen solo en `tests/e2e/server.py`, no en `app.py`.
+
 ### Concurrencia con PostgreSQL independiente
 
 Desde la raíz del proyecto, con los binarios de PostgreSQL disponibles:
@@ -199,4 +227,67 @@ requiriendo configuración y aceptación en el entorno real.
 Referencias: [bloqueos PostgreSQL](https://www.postgresql.org/docs/current/explicit-locking.html),
 [claves Supabase](https://supabase.com/docs/guides/getting-started/api-keys),
 [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage),
-[OpenAI Docs: function calling](https://developers.openai.com/api/docs/guides/function-calling).
+[Groq: herramientas de lectura](https://console.groq.com/docs/tool-use/local-tool-calling).
+
+### Pizzas especiales configurables
+
+Aplicar la migración `007_pizza_especial.sql` después de 006. El administrador
+configura sabores, cantidades y precios por tamaño; el cliente combina mitades o
+cuartos. Ver [configuración y recetas](PIZZA_ESPECIAL.md).
+
+## Proveedores
+
+Aplicar `migrations/008_proveedores.sql` después de 007. En el panel, **Proveedores**
+permite registrar contactos, editar y desactivar sin borrar relaciones existentes.
+En **Insumos** se elige un proveedor principal opcional. La lista del selector tiene
+paginación; conserva la selección al cambiar de página.
+
+`GET /api/proveedores`, `POST /api/proveedores` y `PUT /api/proveedores/{id}` requieren
+ADMINISTRADOR. El backend obtiene el responsable de la sesión; la función SQL
+verifica el rol y la versión para evitar sobrescribir cambios concurrentes. El
+campo `proveedor_id` de insumos acepta un ID entero o NULL; omitirlo al editar
+conserva el vínculo anterior. No se agregan módulos de compras o pagos a proveedores.
+Las tablas tienen RLS y acceso restringido a `service_role` a través del backend.
+
+Validación local: `node backend/tests/e2e/sql_check.mjs` desde la raíz, con PGlite
+en `TEST_TOOLS_PATH` (por defecto `/tmp/muneco-verificacion`), y
+`venv/bin/python -m unittest discover -s tests` desde backend.
+
+## Notas de venta
+
+Aplicar `migrations/009_notas_venta.sql` después de 008. En Ventas, seleccionar
+**Generar nota de venta** junto a una venta consultada o **Generar nota de la última
+venta** después de registrar una venta en local. El documento muestra número,
+fecha, operador, productos, cantidades, precios, método de pago y total. Se puede
+imprimir o guardar PDF mediante el diálogo de impresión del navegador.
+
+`POST /api/ventas/{id}/nota` obtiene el actor de la sesión y llama a
+`generar_nota_venta`. ADMINISTRADOR puede emitir para cualquier venta; VENDEDOR
+solo para sus ventas. La primera emisión guarda una instantánea inmutable; las
+solicitudes posteriores recuperan la misma nota y número. Una nota por venta,
+sin registrar un nuevo cobro ni modificar existencias. La migración no emite notas
+para ventas anteriores automáticamente. Pruebas SQL en `tests/notas_venta.sql`.
+
+
+## Cupones de descuento
+
+Aplicar `migrations/012_cupones.sql` después de 011 en el SQL Editor de Supabase
+y reiniciar Flask. En una instalación publicada también reconstruir el frontend.
+En **Panel operativo → Cupones**, el administrador crea un código (manual o
+con «Generar código»), indica un porcentaje entre 1 y 99 y activa o desactiva la
+promoción. Puede editar el porcentaje; el código permanece fijo.
+
+El cliente aplica el código en el carrito antes de confirmar. Se permite un
+cupón por pedido web, sin acumulación, sin vencimiento automático ni límite de
+usos: puede reutilizarse hasta que el administrador lo desactive. Las ventas
+directas del mostrador conservan su flujo habitual.
+
+La vista previa es estimada. PostgreSQL vuelve a validar el cupón, calcula el
+descuento sobre los precios vigentes y guarda pedido, existencias y observaciones
+en una transacción. El pedido conserva código, porcentaje e importe descontado;
+los cambios posteriores del cupón no alteran compras ni notas emitidas. Los
+cobros e ingresos usan el total descontado; el desglose por producto del reporte
+y su CSV identifican los importes antes de descuentos.
+
+Verificación aislada: `tests/test_cupones.py`, `tests/cupones.sql` (incluida en
+`tests/e2e/sql_check.mjs`) y `frontend/tests/cupones.spec.cjs` mediante el runner E2E.

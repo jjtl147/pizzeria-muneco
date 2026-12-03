@@ -14,15 +14,21 @@ import Ventas from './pages/admin/Ventas'
 import Productos from './pages/admin/Productos'
 import Categorias from './pages/admin/Categorias'
 import Inventario from './pages/admin/Inventario'
+import Cupones from './pages/admin/Cupones'
+import Proveedores from './pages/admin/Proveedores'
+import Insumos from './pages/admin/Insumos'
+import Recetas from './pages/admin/Recetas'
+import ConsumoInsumos from './pages/admin/ConsumoInsumos'
 import Usuarios from './pages/admin/Usuarios'
 import Reportes from './pages/admin/Reportes'
 import Asistente from './pages/admin/Asistente'
 import RutaProtegida from './components/RutaProtegida'
+import RedireccionAuth from './components/RedireccionAuth'
 import AuthProvider from './context/AuthProvider'
 import { CartProvider } from './context/CartContext'
 
 export default function App() {
-  return <AuthProvider><CartProvider><BrowserRouter><Routes>
+  return <AuthProvider><CartProvider><BrowserRouter><RedireccionAuth><Routes>
     <Route element={<MainLayout />}>
       <Route path="/" element={<Home />} /><Route path="/catalogo" element={<Catalogo />} />
       <Route path="/carrito" element={<Carrito />} /><Route path="/login" element={<Login />} /><Route path="/registro" element={<Registro />} />
@@ -36,11 +42,15 @@ export default function App() {
           <Route element={<RutaProtegida roles={['ADMINISTRADOR']} />}>
             <Route path="productos" element={<Productos />} /><Route path="categorias" element={<Categorias />} />
             <Route path="inventario" element={<Inventario />} /><Route path="usuarios" element={<Usuarios />} />
+            <Route path="cupones" element={<Cupones />} />
+            <Route path="proveedores" element={<Proveedores />} />
+            <Route path="insumos" element={<Insumos />} /><Route path="recetas" element={<Recetas />} />
+            <Route path="consumo-insumos" element={<ConsumoInsumos />} />
             <Route path="reportes" element={<Reportes />} /><Route path="asistente" element={<Asistente />} />
           </Route>
         </Route>
       </Route>
       <Route path="*" element={<div><h1 className="h3">Página no encontrada</h1><Link to="/">Volver al inicio</Link></div>} />
     </Route>
-  </Routes></BrowserRouter></CartProvider></AuthProvider>
+  </Routes></RedireccionAuth></BrowserRouter></CartProvider></AuthProvider>
 }

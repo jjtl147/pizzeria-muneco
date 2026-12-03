@@ -1,23 +1,27 @@
 import os
 import datetime
 import uuid
+import re
 from functools import wraps
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
-from integrations import notificar_pedido, notificar_stock, responder_asistente
+from integrations import (notificar_pedido, notificar_stock, notificar_insumos, responder_asistente,
+                          asistente_configurado, consultas_telegram_configuradas)
 from postgrest.exceptions import APIError
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from werkzeug.exceptions import RequestEntityTooLarge
 from dotenv import load_dotenv
 import httpx
+from captcha import CaptchaError, configuracion as configuracion_captcha, verificar as verificar_captcha
 from auth_supabase import AuthFailure, solicitar, redireccion, sesion_publica, iniciar_sesion
 from supabase import create_client, Client, ClientOptions
 
 load_dotenv()
 
 app = Flask(__name__)
-CORS(app)
+# En desarrollo conserva el acceso local; en producción se limita al dominio público.
+CORS(app, resources={r'/api/*': {'origins': os.getenv('CORS_ORIGINS', '*')}})
 
 
 @app.after_request
@@ -118,7 +122,7 @@ def token_requerido(f):
     return decorador
 
 ROLES = {'CLIENTE', 'VENDEDOR', 'ADMINISTRADOR'}
-METODOS_PAGO = {'EFECTIVO', 'QR', 'TARJETA'}
+METODOS_PAGO = {'EFECTIVO', 'QR'}
 
 
 def validar_roles(roles):
@@ -157,6 +161,33 @@ def errores_api(f):
         except RequestEntityTooLarge:
             raise
         except APIError as error:
+            if error.code in ('42P01', '42703', 'PGRST202', 'PGRST204', 'PGRST205') and request.path.startswith('/api/cupones'):
+                return jsonify({'status': 'error', 'mensaje':
+                    'Falta actualizar la base de datos para cupones. Aplique la migración 012.'}), 503
+            if error.code in ('42703', 'PGRST202', 'PGRST204') and 'observaciones' in error.message:
+                return jsonify({'status': 'error', 'mensaje':
+                    'Falta actualizar la base de datos para observaciones. Aplique la migración 010.'}), 503
+            if error.code in ('42P01', '42703', 'PGRST202', 'PGRST204', 'PGRST205') and request.path.endswith('/nota'):
+                return jsonify({'status': 'error', 'mensaje':
+                    'Falta actualizar la base de datos para notas de venta. Aplique la migración 009.'}), 503
+            if error.code == '42501':
+                return jsonify({'status': 'error', 'mensaje': 'No tiene permiso para esta operación.'}), 403
+            if error.code in ('42P01', '42703', 'PGRST200', 'PGRST202', 'PGRST204', 'PGRST205') and (
+                    request.path.startswith('/api/proveedores') or 'proveedor_id' in error.message or
+                    (request.path.startswith('/api/insumos') and 'proveedores' in error.message)):
+                return jsonify({'status': 'error', 'mensaje':
+                    'Falta actualizar la base de datos para proveedores. Aplique la migración 008.'}), 503
+            if error.code in ('42703', 'PGRST202', 'PGRST204') and (request.path.endswith('/especial') or 'es_base' in error.message):
+                return jsonify({'status': 'error', 'mensaje':
+                    'Falta actualizar la base de datos para pizzas especiales. Aplique la migración 007.'}), 503
+            if error.code in ('42P01', '42703', 'PGRST202', 'PGRST204', 'PGRST205') and (
+                    request.path.startswith(('/api/insumos', '/api/recetas', '/api/reportes/consumo-insumos'))):
+                return jsonify({'status': 'error', 'mensaje':
+                    'Falta actualizar la base de datos para insumos y recetas. Aplique la migración 006.'}), 503
+            if error.code == 'P0002':
+                return jsonify({'status': 'error', 'mensaje': error.message}), 404
+            if error.code == '40001':
+                return jsonify({'status': 'error', 'mensaje': error.message}), 409
             if error.code == 'P0001':
                 return jsonify({'status': 'error', 'mensaje': error.message}), 400
             if error.code == '23505':
@@ -178,15 +209,24 @@ def items_validados(items):
     for item in items:
         if not isinstance(item, dict):
             raise ValueError('Cada ítem debe ser un objeto JSON.')
-        resultado.append({'producto_id': entero(item.get('producto_id'), 'producto_id'),
-                          'cantidad': entero(item.get('cantidad'), 'cantidad')})
+        linea = {'producto_id': entero(item.get('producto_id'), 'producto_id'),
+                 'cantidad': entero(item.get('cantidad'), 'cantidad')}
+        if 'sabores' in item:
+            sabores = item['sabores']
+            if not isinstance(sabores, list) or len(sabores) not in (2, 4):
+                raise ValueError('Seleccione dos o cuatro sabores en porciones iguales.')
+            ids = [entero(i, 'sabor') for i in sabores]
+            if len(set(ids)) != len(ids):
+                raise ValueError('No repita sabores en una misma pizza.')
+            linea['sabores'] = sorted(ids)
+        resultado.append(linea)
     return resultado
 
 
 def metodo_validado(data):
     metodo = texto(data, 'metodo_pago', obligatorio=True).upper()
     if metodo not in METODOS_PAGO:
-        raise ValueError('Seleccione EFECTIVO, QR o TARJETA.')
+        raise ValueError('Seleccione EFECTIVO o QR.')
     return metodo
 
 
@@ -231,6 +271,8 @@ def status():
 # ==========================================
 
 def error_auth(error):
+    if isinstance(error, CaptchaError):
+        return jsonify({'status': 'error', 'mensaje': str(error)}), error.status
     if isinstance(error, ValueError):
         return jsonify({'status': 'error', 'mensaje': str(error)}), 400
     if isinstance(error, AuthFailure):
@@ -240,6 +282,12 @@ def error_auth(error):
             return jsonify({'status': 'error', 'mensaje': 'Confirme su correo antes de iniciar sesión.'}), 401
         if error.code == 'weak_password':
             return jsonify({'status': 'error', 'mensaje': 'La contraseña no cumple los requisitos configurados.'}), 400
+        if error.code == 'same_password':
+            return jsonify({'status': 'error', 'mensaje': 'Elija una contraseña diferente de la anterior.'}), 400
+        if error.code == 'captcha_failed':
+            return jsonify({'status': 'error', 'mensaje': 'La verificación de seguridad no es válida. Intente nuevamente.'}), 400
+        if error.code in ('otp_expired', 'otp_disabled'):
+            return jsonify({'status': 'error', 'mensaje': 'El enlace venció o ya fue utilizado. Solicite uno nuevo.'}), 400
         if error.status < 500:
             return jsonify({'status': 'error', 'mensaje': 'No se pudo autenticar. Revise sus datos o recupere el acceso.'}), 401
     app.logger.error('No se pudo completar una operación de Supabase Auth.')
@@ -268,6 +316,28 @@ def respuesta_sesion(datos):
     return jsonify({'status': 'success', **sesion_publica(datos), 'usuario': usuario})
 
 
+@app.get('/api/auth/config')
+def auth_config():
+    try:
+        return jsonify({'status': 'success', 'captcha': configuracion_captcha()})
+    except CaptchaError as error:
+        return error_auth(error)
+
+
+@app.post('/api/auth/verificar-enlace')
+def verificar_enlace():
+    try:
+        data = datos_json()
+        tipo = texto(data, 'tipo', obligatorio=True)
+        if tipo not in ('recovery', 'signup', 'email'):
+            raise ValueError('El tipo de enlace no es válido.')
+        token_hash = texto(data, 'token_hash', obligatorio=True, limite=4096)
+        datos = solicitar('POST', '/verify', {'token_hash': token_hash, 'type': tipo})
+        return respuesta_sesion(datos)
+    except Exception as error:
+        return error_auth(error)
+
+
 @app.post('/api/auth/registro')
 def registro():
     try:
@@ -277,6 +347,7 @@ def registro():
         password = password_validado(data, nuevo=True)
         telefono = texto(data, 'telefono', limite=20)
         direccion = texto(data, 'direccion', limite=1000)
+        verificar_captcha(data)
         # Comprobar la migración antes de solicitar correo o crear una identidad.
         db = get_supabase_client()
         db.table('usuarios').select('auth_user_id').limit(0).execute()
@@ -300,6 +371,7 @@ def login():
         data = datos_json()
         email = correo_validado(data)
         password = password_validado(data)
+        verificar_captcha(data)
         datos = iniciar_sesion(get_supabase_client(), email, password)
         return respuesta_sesion(datos)
     except Exception as error:
@@ -319,7 +391,9 @@ def renovar_sesion():
 @app.post('/api/auth/recuperar')
 def recuperar_acceso():
     try:
-        email = correo_validado(datos_json())
+        data = datos_json()
+        email = correo_validado(data)
+        verificar_captcha(data)
         solicitar('POST', '/recover?' + redireccion('/restablecer'), {'email': email})
         return jsonify({'status': 'success', 'mensaje':
             'Si la cuenta permite recuperar el acceso, recibirá un enlace en su correo.'})
@@ -349,8 +423,18 @@ def cambiar_password(_usuario):
         password = password_validado(datos_json(), nuevo=True)
         token = request.headers['Authorization'].split()[1]
         solicitar('PUT', '/user', {'password': password}, token=token)
-        solicitar('POST', '/logout?scope=global', token=token)
-        return jsonify({'status': 'success', 'mensaje': 'Contraseña actualizada. Inicie sesión nuevamente.'})
+        revocadas = True
+        try:
+            solicitar('POST', '/logout?scope=global', token=token)
+        except (AuthFailure, httpx.HTTPError):
+            # La contraseña ya cambió: no indicar un falso fallo ni pedir que
+            # se vuelva a guardar la misma contraseña como si nada hubiera pasado.
+            revocadas = False
+            app.logger.warning('Contraseña actualizada; no se pudo confirmar la revocación global de sesiones.')
+        mensaje = 'Contraseña actualizada. Inicia sesión con la nueva contraseña.'
+        if not revocadas:
+            mensaje += ' No se pudo confirmar el cierre de las otras sesiones.'
+        return jsonify({'status': 'success', 'mensaje': mensaje, 'sesiones_revocadas': revocadas})
     except Exception as error:
         return error_auth(error)
 
@@ -615,20 +699,32 @@ def eliminar_producto(usuario_actual, producto_id):
 def crear_pedido(usuario_actual):
     try:
         data = datos_json()
-        direccion_entrega = texto(data, 'direccion_entrega', obligatorio=True)
+        modalidades = {'PARA_LLEVAR': 'Para llevar', 'EN_LOCAL': 'Consumir en el local'}
+        modalidad = texto(data, 'modalidad', obligatorio=True)
+        if modalidad not in modalidades:
+            raise ValueError('Seleccione Para llevar o Consumir en el local.')
         telefono_contacto = texto(data, 'telefono_contacto', limite=20)
+        observaciones = texto(data, 'observaciones', limite=500)
+        cupon = codigo_cupon(data)
         metodo_pago = metodo_validado(data) if 'metodo_pago' in data else 'EFECTIVO'
         items = items_validados(data.get('items'))
 
         # PostgreSQL valida disponibilidad, calcula precios y descuenta stock
         # en una sola transacción, incluso cuando llegan compras simultáneas.
-        resultado = get_supabase_client().rpc('crear_pedido_atomico', {
+        argumentos = {
             'p_usuario_id': usuario_actual['usuario_id'],
-            'p_direccion_entrega': direccion_entrega,
+            'p_direccion_entrega': modalidades[modalidad],
             'p_telefono_contacto': telefono_contacto or None,
             'p_metodo_pago': metodo_pago,
             'p_items': items
-        }).execute()
+        }
+        if observaciones:
+            argumentos['p_observaciones'] = observaciones
+        funcion = 'crear_pedido_con_observaciones' if observaciones else 'crear_pedido_atomico'
+        if cupon:
+            funcion = 'crear_pedido_con_cupon'
+            argumentos.update(p_observaciones=observaciones, p_codigo=cupon)
+        resultado = get_supabase_client().rpc(funcion, argumentos).execute()
         if not resultado.data:
             raise RuntimeError("No se pudo registrar el pedido.")
         notificar_pedido(resultado.data['pedido'], get_supabase_client)
@@ -639,6 +735,12 @@ def crear_pedido(usuario_actual):
         }), 201
 
     except APIError as e:
+        if e.code in ('42P01', '42703', 'PGRST202', 'PGRST204', 'PGRST205') and 'cupon' in e.message:
+            return jsonify({'status': 'error', 'mensaje':
+                'Falta actualizar la base de datos para cupones. Aplique la migración 012.'}), 503
+        if e.code in ('42703', 'PGRST202', 'PGRST204') and 'observaciones' in e.message:
+            return jsonify({'status': 'error', 'mensaje':
+                'Falta actualizar la base de datos para observaciones. Aplique la migración 010.'}), 503
         if e.code == 'P0001':
             return jsonify({"status": "error", "mensaje": e.message}), 400
         app.logger.exception("Error de base de datos al crear pedido")
@@ -659,10 +761,16 @@ def mis_pedidos(usuario_actual):
     try:
         supabase = get_supabase_client()
         consulta = supabase.table('pedidos').select(
-            'id,fecha_pedido,estado,total,direccion_entrega,metodo_pago,detalle_pedidos(*)'
+            'id,fecha_pedido,estado,total,direccion_entrega,metodo_pago,observaciones,detalle_pedidos(*)'
         ).eq('usuario_id', usuario_actual['usuario_id']).order('id', desc=True)
         return pagina_consulta(consulta)
 
+    except APIError as e:
+        if e.code in ('42703', 'PGRST204') and 'observaciones' in e.message:
+            return jsonify({'status': 'error', 'mensaje':
+                'Falta actualizar la base de datos para observaciones. Aplique la migración 010.'}), 503
+        app.logger.error('No se pudo consultar el historial de pedidos.')
+        return jsonify({'status': 'error', 'mensaje': 'No se pudo consultar el historial de pedidos.'}), 503
     except ValueError as e:
         return jsonify({"status": "error", "mensaje": str(e)}), 400
     except Exception as e:
@@ -773,6 +881,243 @@ def guardar_inventario(usuario_actual, producto_id):
     return jsonify({'status': 'success', 'data': fila})
 
 
+def cantidad_insumo(valor, campo, positiva=False):
+    """Cantidades exactas, hasta tres decimales, en la unidad registrada del insumo."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float, str)):
+        raise ValueError(f"El campo '{campo}' debe ser una cantidad válida.")
+    try:
+        cantidad = Decimal(str(valor))
+        if (not cantidad.is_finite() or cantidad < 0 or cantidad > Decimal('999999999.999')
+                or (positiva and cantidad == 0) or cantidad != cantidad.quantize(Decimal('0.001'))):
+            raise InvalidOperation()
+        return format(cantidad, '.3f')
+    except InvalidOperation:
+        raise ValueError(f"El campo '{campo}' debe ser {'positivo' if positiva else 'no negativo'}, "
+                         'con hasta tres decimales y máximo 999999999.999.') from None
+
+
+def codigo_cupon(data, obligatorio=False):
+    codigo = texto(data, 'codigo_cupon', obligatorio=obligatorio, limite=24).upper()
+    if codigo and not re.fullmatch(r'[A-Z0-9-]{3,24}', codigo):
+        raise ValueError('El código debe tener entre 3 y 24 letras, números o guiones.')
+    return codigo
+
+
+@app.get('/api/cupones')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def listar_cupones(usuario_actual):
+    return pagina_consulta(get_supabase_client().table('cupones').select('*').order('id', desc=True))
+
+
+@app.post('/api/cupones')
+@app.put('/api/cupones/<int:cupon_id>')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def guardar_cupon(usuario_actual, cupon_id=None):
+    data = datos_json()
+    codigo = codigo_cupon(data, obligatorio=True)
+    porcentaje = entero(data.get('porcentaje'), 'porcentaje')
+    if porcentaje > 99:
+        raise ValueError('El descuento debe estar entre 1 y 99 %.')
+    activo = data.get('activo', True)
+    if type(activo) is not bool:
+        raise ValueError('Activo debe ser booleano.')
+    version = entero(data.get('version'), 'version') if cupon_id is not None else None
+    resultado = get_supabase_client().rpc('guardar_cupon', {
+        'p_actor': usuario_actual['usuario_id'], 'p_cupon': cupon_id,
+        'p_codigo': codigo, 'p_porcentaje': porcentaje, 'p_activo': activo, 'p_version': version,
+    }).execute()
+    return jsonify({'status': 'success', 'data': resultado.data}), 201 if cupon_id is None else 200
+
+
+@app.post('/api/cupones/validar')
+@token_requerido
+@rol_requerido('CLIENTE')
+@errores_api
+def validar_cupon(usuario_actual):
+    codigo = codigo_cupon(datos_json(), obligatorio=True)
+    resultado = get_supabase_client().table('cupones').select('codigo,porcentaje').eq(
+        'codigo', codigo).eq('activo', True).execute()
+    if not resultado.data:
+        raise ValueError('El cupón no existe o está inactivo.')
+    return jsonify({'status': 'success', 'data': resultado.data[0]})
+
+
+@app.get('/api/proveedores')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def listar_proveedores(usuario_actual):
+    return pagina_consulta(get_supabase_client().table('proveedores').select('*').order('nombre'))
+
+
+@app.post('/api/proveedores')
+@app.put('/api/proveedores/<int:proveedor_id>')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def guardar_proveedor(usuario_actual, proveedor_id=None):
+    data = datos_json()
+    activo = data.get('activo', True)
+    if type(activo) is not bool:
+        raise ValueError('Activo debe ser booleano.')
+    campos = {campo: texto(data, campo, obligatorio=campo == 'nombre', limite=limite)
+              for campo, limite in [('nombre', 100), ('telefono', 20), ('email', 150), ('direccion', 500)]}
+    if campos['email'] and ('@' not in campos['email'] or any(c.isspace() for c in campos['email'])):
+        raise ValueError('Ingrese un correo válido.')
+    campos['activo'] = activo
+    version = entero(data.get('version'), 'version') if proveedor_id is not None else None
+    resultado = get_supabase_client().rpc('guardar_proveedor', {
+        'p_actor': usuario_actual['usuario_id'], 'p_proveedor': proveedor_id,
+        'p_datos': campos, 'p_version': version,
+    }).execute()
+    return jsonify({'status': 'success', 'data': resultado.data}), 201 if proveedor_id is None else 200
+
+
+@app.get('/api/insumos')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def listar_insumos(usuario_actual):
+    return pagina_consulta(get_supabase_client().table('insumos').select('*,proveedores(nombre)').order('id'))
+
+
+@app.post('/api/insumos')
+@app.put('/api/insumos/<int:insumo_id>')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def guardar_insumo(usuario_actual, insumo_id=None):
+    data = datos_json()
+    unidad = texto(data, 'unidad', obligatorio=True)
+    if unidad not in ('kg', 'g', 'l', 'ml', 'unidad'):
+        raise ValueError('Seleccione una unidad válida: kg, g, l, ml o unidad.')
+    activo = data.get('activo', True)
+    if type(activo) is not bool:
+        raise ValueError('Activo debe ser booleano.')
+    campos = {
+        'nombre': texto(data, 'nombre', obligatorio=True, limite=100),
+        'unidad': unidad,
+        'stock_actual': cantidad_insumo(data.get('stock_actual'), 'stock_actual'),
+        'stock_minimo': cantidad_insumo(data.get('stock_minimo'), 'stock_minimo'),
+        'activo': activo,
+    }
+    if 'proveedor_id' in data:
+        campos['proveedor_id'] = None if data['proveedor_id'] is None else entero(data['proveedor_id'], 'proveedor_id')
+    version = entero(data.get('version'), 'version') if insumo_id is not None else None
+    resultado = get_supabase_client().rpc('guardar_insumo', {
+        'p_actor': usuario_actual['usuario_id'], 'p_insumo': insumo_id,
+        'p_datos': campos, 'p_version': version,
+    }).execute()
+    notificar_insumos([resultado.data])
+    return jsonify({'status': 'success', 'data': resultado.data}), 201 if insumo_id is None else 200
+
+
+@app.put('/api/productos/<int:producto_id>/especial')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def configurar_especial(usuario_actual, producto_id):
+    data = datos_json()
+    if 'especial' not in data:
+        raise ValueError('Incluya la configuración especial o null para desactivarla.')
+    config = data['especial']
+    if config is not None:
+        if not isinstance(config, dict):
+            raise ValueError('La configuración debe ser un objeto.')
+        cantidades = config.get('cantidades')
+        if (not isinstance(cantidades, list) or not cantidades
+                or any(type(n) is not int or n not in (2, 4) for n in cantidades)):
+            raise ValueError('Habilite dos o cuatro sabores.')
+        sabores = config.get('sabores')
+        if not isinstance(sabores, list) or not 2 <= len(sabores) <= 100:
+            raise ValueError('Habilite entre 2 y 100 sabores.')
+        ids = [entero(i, 'sabor') for i in sabores]
+        if len(set(ids)) != len(ids) or max(cantidades) > len(ids):
+            raise ValueError('Habilite suficientes sabores distintos para cada combinación.')
+        regla = config.get('regla_precio')
+        if regla not in ('FIJO', 'PROMEDIO', 'MAYOR'):
+            raise ValueError('Seleccione una regla de precio válida.')
+        config = {'cantidades': sorted(set(cantidades)), 'sabores': sorted(ids), 'regla_precio': regla}
+    resultado = get_supabase_client().rpc('configurar_pizza_especial', {
+        'p_actor': usuario_actual['usuario_id'], 'p_producto': producto_id, 'p_config': config,
+    }).execute()
+    return jsonify({'status': 'success', 'data': resultado.data})
+
+
+@app.get('/api/recetas/<int:producto_id>')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def obtener_receta(usuario_actual, producto_id):
+    db = get_supabase_client()
+    productos = db.table('productos').select('id,nombre,tamano,receta_version').eq('id', producto_id).execute().data
+    if not productos:
+        return jsonify({'status': 'error', 'mensaje': 'Producto no encontrado.'}), 404
+    items = db.table('receta_insumos').select('insumo_id,cantidad,es_base,insumos(nombre,unidad,activo)').eq(
+        'producto_id', producto_id).order('insumo_id').execute().data
+    return jsonify({'status': 'success', 'data': {**productos[0], 'items': items or []}})
+
+
+@app.put('/api/recetas/<int:producto_id>')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def guardar_receta(usuario_actual, producto_id):
+    data = datos_json()
+    version = entero(data.get('version'), 'version', minimo=0)
+    items = data.get('items')
+    if not isinstance(items, list) or len(items) > 100:
+        raise ValueError('La receta admite hasta 100 insumos.')
+    lineas, ids = [], set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError('Cada línea de receta debe ser un objeto.')
+        insumo_id = entero(item.get('insumo_id'), 'insumo_id')
+        if insumo_id in ids:
+            raise ValueError('Un insumo no se puede repetir en la receta.')
+        ids.add(insumo_id)
+        linea = {'insumo_id': insumo_id, 'cantidad': cantidad_insumo(item.get('cantidad'), 'cantidad', positiva=True)}
+        if 'es_base' in item:
+            if type(item['es_base']) is not bool:
+                raise ValueError('La marca de base común debe ser booleana.')
+            linea['es_base'] = item['es_base']
+        lineas.append(linea)
+    resultado = get_supabase_client().rpc('guardar_receta', {
+        'p_actor': usuario_actual['usuario_id'], 'p_producto': producto_id,
+        'p_version': version, 'p_items': lineas,
+    }).execute()
+    return jsonify({'status': 'success', 'data': resultado.data})
+
+
+@app.get('/api/reportes/consumo-insumos')
+@token_requerido
+@rol_requerido('ADMINISTRADOR')
+@errores_api
+def consumo_insumos(usuario_actual):
+    # Semana elegida por una fecha, de lunes a domingo, en horario de Bolivia.
+    valor = request.args.get('semana')
+    if not valor:
+        raise ValueError('Seleccione una fecha de la semana que desea consultar.')
+    lunes, domingo, rango = semana_insumos(valor)
+    resultado = get_supabase_client().rpc('reporte_consumo_insumos', rango).execute()
+    return jsonify({'status': 'success', 'desde': lunes.isoformat(), 'hasta': domingo.isoformat(),
+                    'data': resultado.data or []})
+
+
+def semana_insumos(valor):
+    try:
+        dia = datetime.date.fromisoformat(valor)
+        lunes = dia - datetime.timedelta(days=dia.weekday())
+        domingo = lunes + datetime.timedelta(days=6)
+        return lunes, domingo, rango_reporte(lunes.isoformat(), domingo.isoformat())
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError('La fecha debe usar AAAA-MM-DD.') from None
+
+
 @app.put('/api/pedidos/<int:pedido_id>/estado')
 @token_requerido
 @rol_requerido('ADMINISTRADOR', 'VENDEDOR')
@@ -807,6 +1152,17 @@ def crear_venta(usuario_actual):
         notificar_pedido({'id': resultado.data['pedido_id'], 'total': resultado.data['venta']['total'],
                           'estado': 'ENTREGADO'}, get_supabase_client)
     return jsonify({'status': 'success', 'data': resultado.data}), 201
+
+
+@app.post('/api/ventas/<int:venta_id>/nota')
+@token_requerido
+@rol_requerido('ADMINISTRADOR', 'VENDEDOR')
+@errores_api
+def generar_nota_venta(usuario_actual, venta_id):
+    resultado = get_supabase_client().rpc('generar_nota_venta', {
+        'p_actor': usuario_actual['usuario_id'], 'p_venta': entero(venta_id, 'venta_id'),
+    }).execute()
+    return jsonify({'status': 'success', 'data': resultado.data})
 
 
 @app.get('/api/ventas')
@@ -890,8 +1246,103 @@ def estado_integraciones(usuario_actual):
     from integrations import telegram_configurado
     return jsonify({'status': 'success', 'data': {
         'telegram': bool(telegram_configurado()),
-        'asistente': bool(os.getenv('ASSISTANT_ENABLED') == '1' and os.getenv('OPENAI_API_KEY') and os.getenv('OPENAI_MODEL'))
+        'asistente': bool(asistente_configurado()),
+        'proveedor': 'GroqCloud',
+        'consultas_telegram': bool(consultas_telegram_configuradas()),
     }})
+
+
+def mensajes_asistente(mensajes):
+    if not isinstance(mensajes, list) or not 1 <= len(mensajes) <= 10:
+        raise ValueError('Envíe entre 1 y 10 mensajes.')
+    normalizados = []
+    for indice, mensaje in enumerate(mensajes):
+        rol = 'user' if indice % 2 == 0 else 'assistant'
+        if not isinstance(mensaje, dict) or mensaje.get('role') != rol:
+            raise ValueError('La conversación debe alternar preguntas y respuestas, comenzando por una pregunta.')
+        contenido = texto(mensaje, 'content', obligatorio=True, limite=2000 if rol == 'user' else 6000)
+        normalizados.append({'role': rol, 'content': contenido})
+    if normalizados[-1]['role'] != 'user':
+        raise ValueError('El último mensaje debe ser del usuario.')
+    if sum(len(m['content']) for m in normalizados) > 14000:
+        raise ValueError('La conversación es demasiado larga. Inicie una nueva conversación.')
+    return normalizados
+
+
+def herramientas_asistente(db):
+    """Mismas lecturas para el chat web y el propietario autorizado en Telegram."""
+    def pagina(consulta, numero):
+        resultado = consulta.range((numero - 1) * 20, numero * 20 - 1).execute()
+        filas = resultado.data or []
+        return {'items': filas, 'pagina': numero, 'hay_mas': len(filas) == 20}
+
+    def por_nombre(consulta, nombre):
+        if nombre.strip():
+            literal = nombre.strip().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+            consulta = consulta.ilike('nombre', '%' + literal + '%')
+        return consulta
+
+    def catalogo(nombre='', pagina_numero=1):
+        consulta = db.table('productos').select('id,nombre,tamano,precio,activo').order('id')
+        return pagina(por_nombre(consulta, nombre), pagina_numero)
+
+    def inventario(nombre='', pagina_numero=1):
+        consulta = db.table('productos').select('id,nombre,tamano,activo,inventario(stock_actual,stock_minimo)').order('id')
+        return pagina(por_nombre(consulta, nombre), pagina_numero)
+
+    def insumos(nombre='', pagina_numero=1):
+        consulta = db.table('insumos').select('id,nombre,unidad,stock_actual,stock_minimo,activo').order('id')
+        resultado = pagina(por_nombre(consulta, nombre), pagina_numero)
+        for fila in resultado['items']:
+            fila['stock_bajo'] = bool(fila['activo'] and fila['stock_actual'] <= fila['stock_minimo'])
+        return resultado
+
+    def ventas(desde, hasta, desglose='resumen', pagina_numero=1):
+        rango = rango_reporte(desde, hasta)
+        datos = db.rpc('reporte_ventas', rango).execute().data
+        if not isinstance(datos, dict) or 'total' not in datos or 'cantidad' not in datos:
+            raise ValueError('No se pudo obtener un reporte de ventas válido.')
+        promedio = Decimal(str(datos['total'])) / datos['cantidad'] if datos['cantidad'] else Decimal(0)
+        resultado = {'desde': desde, 'hasta': hasta, 'tipo': 'ventas cobradas',
+                     'total': datos['total'], 'cantidad': datos['cantidad'], 'promedio': format(promedio, '.2f')}
+        if desglose != 'resumen':
+            clave = {'productos': 'por_producto', 'dias': 'por_dia', 'pagos': 'por_pago'}[desglose]
+            filas = datos.get(clave, [])
+            inicio = (pagina_numero - 1) * 20
+            resultado.update({'desglose': desglose, 'items': filas[inicio:inicio + 20],
+                              'pagina': pagina_numero, 'hay_mas': len(filas) > inicio + 20})
+        return resultado
+
+    def consumo(semana, pagina_numero=1):
+        lunes, domingo, rango = semana_insumos(semana)
+        filas = db.rpc('reporte_consumo_insumos', rango).execute().data or []
+        inicio = (pagina_numero - 1) * 20
+        return {'desde': lunes.isoformat(), 'hasta': domingo.isoformat(),
+                'criterio': 'Consumido: pedidos entregados; reservado: pendientes confirmados en esa semana. Cantidades por receta.',
+                'items': filas[inicio:inicio + 20], 'pagina': pagina_numero, 'hay_mas': len(filas) > inicio + 20}
+
+    paginados = {'type': 'object', 'properties': {
+        'nombre': {'type': 'string', 'maxLength': 100, 'description': 'Parte del nombre; omitir para listar todos.'},
+        'pagina_numero': {'type': 'integer', 'minimum': 1, 'maximum': 10000, 'description': 'Página de 20 registros, desde 1.'},
+    }, 'required': [], 'additionalProperties': False}
+    fecha = {'type': 'string', 'pattern': '[0-9]{4}-[0-9]{2}-[0-9]{2}', 'maxLength': 10}
+    return {
+        'ayuda_asistente': {'descripcion': 'Consultar el alcance permitido, saludar o pedir aclaraciones sin inventar datos.',
+            'consultar': lambda: {'alcance': 'Consultas de catálogo, ventas cobradas, inventario de productos e insumos y consumo semanal. Solo lectura.'}},
+        'consultar_catalogo': {'descripcion': 'Productos, tamaños y precios. Resultado paginado.', 'parametros': paginados, 'consultar': catalogo},
+        'consultar_inventario': {'descripcion': 'Stock disponible y mínimos de productos terminados. Resultado paginado.',
+            'parametros': paginados, 'consultar': inventario},
+        'consultar_insumos': {'descripcion': 'Ingredientes, unidades, existencias y mínimos; stock_bajo indica activo y disponible menor o igual al mínimo. Paginado.',
+            'parametros': paginados, 'consultar': insumos},
+        'consultar_ventas': {'descripcion': 'Reporte de ventas cobradas entre fechas inclusivas, hasta 366 días, en horario de Bolivia.',
+            'parametros': {'type': 'object', 'properties': {'desde': fecha, 'hasta': fecha,
+                           'desglose': {'type': 'string', 'enum': ['resumen', 'productos', 'dias', 'pagos']},
+                           'pagina_numero': paginados['properties']['pagina_numero']},
+                           'required': ['desde', 'hasta'], 'additionalProperties': False}, 'consultar': ventas},
+        'consultar_consumo_insumos': {'descripcion': 'Consumo semanal de ingredientes y reservas pendientes, separados; indicar una fecha de la semana.',
+            'parametros': {'type': 'object', 'properties': {'semana': fecha, 'pagina_numero': paginados['properties']['pagina_numero']},
+                           'required': ['semana'], 'additionalProperties': False}, 'consultar': consumo},
+    }
 
 
 @app.post('/api/asistente')
@@ -900,26 +1351,9 @@ def estado_integraciones(usuario_actual):
 @errores_api
 def asistente(usuario_actual):
     data = datos_json()
-    mensajes = data.get('mensajes')
-    if not isinstance(mensajes, list) or not 1 <= len(mensajes) <= 10:
-        raise ValueError('Envíe entre 1 y 10 mensajes.')
-    for mensaje in mensajes:
-        if not isinstance(mensaje, dict) or mensaje.get('role') not in ('user', 'assistant'):
-            raise ValueError('Mensaje inválido.')
-        texto(mensaje, 'content', obligatorio=True, limite=2000 if mensaje['role'] == 'user' else 10000)
-    if mensajes[-1]['role'] != 'user':
-        raise ValueError('El último mensaje debe ser del usuario.')
-    db = get_supabase_client()
-    herramientas = {
-        'consultar_catalogo': {'descripcion': 'Catálogo actual de hasta 100 opciones con tamaños y precios.',
-            'consultar': lambda: db.table('productos').select('id,nombre,tamano,precio,activo').order('id').limit(100).execute().data},
-        'consultar_inventario': {'descripcion': 'Stock y mínimos de hasta 100 productos.',
-            'consultar': lambda: db.table('inventario').select('stock_actual,stock_minimo,productos(nombre,tamano)').order('producto_id').limit(100).execute().data},
-        'consultar_ventas': {'descripcion': 'Ventas cobradas y consumo de productos en los últimos siete días.',
-            'consultar': lambda: db.rpc('reporte_ventas', rango_reporte()).execute().data}
-    }
+    mensajes = mensajes_asistente(data.get('mensajes'))
     try:
-        respuesta = responder_asistente(mensajes, herramientas)
+        respuesta = responder_asistente(mensajes, herramientas_asistente(get_supabase_client()))
     except RuntimeError as error:
         return jsonify({'status': 'error', 'mensaje': str(error)}), 503
     return jsonify({'status': 'success', 'respuesta': respuesta})

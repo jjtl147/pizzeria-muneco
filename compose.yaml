@@ -1,0 +1,60 @@
+services:
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      FLASK_DEBUG: "0"
+      PORT: "5000"
+      SUPABASE_URL: ${SUPABASE_URL:?Configure SUPABASE_URL en Dokploy}
+      SUPABASE_KEY: ${SUPABASE_KEY:?Configure SUPABASE_KEY en Dokploy}
+      FRONTEND_URL: ${FRONTEND_URL:?Configure FRONTEND_URL en Dokploy}
+      CORS_ORIGINS: ${FRONTEND_URL:?Configure FRONTEND_URL en Dokploy}
+      CAPTCHA_PROVIDER: ${CAPTCHA_PROVIDER:-turnstile}
+      CAPTCHA_SITE_KEY: ${CAPTCHA_SITE_KEY:?Configure CAPTCHA_SITE_KEY en Dokploy}
+      CAPTCHA_SECRET_KEY: ${CAPTCHA_SECRET_KEY:?Configure CAPTCHA_SECRET_KEY en Dokploy}
+      TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-0}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_ADMIN_ID: ${TELEGRAM_ADMIN_ID:-}
+      ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-0}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-}
+    expose:
+      - "5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/status', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    expose:
+      - "80"
+
+  telegram:
+    profiles: [bot]
+    build: ./backend
+    command: ["python", "telegram_bot.py"]
+    restart: unless-stopped
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL:?Configure SUPABASE_URL en Dokploy}
+      SUPABASE_KEY: ${SUPABASE_KEY:?Configure SUPABASE_KEY en Dokploy}
+      TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-0}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_ADMIN_ID: ${TELEGRAM_ADMIN_ID:-}
+      ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-0}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-}
+      TELEGRAM_STATE_DIR: /app/state
+    volumes:
+      - telegram_state:/app/state
+
+volumes:
+  telegram_state:

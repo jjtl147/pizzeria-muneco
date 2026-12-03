@@ -55,8 +55,8 @@ export default function AuthProvider({ children }) {
     }
   }, [cerrarSesion])
 
-  async function iniciarSesion(email, password) {
-    const { data } = await api.post('/api/auth/login', { email, password })
+  async function iniciarSesion(email, password, captcha_token) {
+    const { data } = await api.post('/api/auth/login', { email, password, captcha_token })
     guardarSesion(data)
     setToken(data.token)
     setUsuario(data.usuario)
@@ -72,6 +72,7 @@ export default function AuthProvider({ children }) {
     setToken(datos.token)
     setCargando(false)
     setErrorSesion('')
+    return data.usuario
   }
 
   const tieneRol = (...roles) => Boolean(usuario?.roles?.some((rol) => roles.includes(rol)))

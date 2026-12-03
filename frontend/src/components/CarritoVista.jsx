@@ -1,7 +1,8 @@
 import Table from 'react-bootstrap/Table'
 import Button from 'react-bootstrap/Button'
-import Alert from 'react-bootstrap/Alert'
+import { Link } from 'react-router-dom'
 import { nombreProducto } from '../utils/formato'
+import { claveItem } from '../utils/especial'
 
 /**
  * Componente visual para la vista del carrito de compras.
@@ -17,11 +18,12 @@ function CarritoVista({ items = [], eliminarDelCarrito, cambiarCantidad, totalPr
   // Estado cuando el carrito no contiene productos
   if (!items || items.length === 0) {
     return (
-      <div className="py-4 text-center">
-        <h2 className="mb-4">Tu carrito</h2>
-        <Alert variant="info" className="d-inline-block px-5 py-3">
-          Tu carrito está vacío
-        </Alert>
+      <div className="empty-cart">
+        <span className="empty-cart-mark" aria-hidden="true">✳</span>
+        <p className="section-kicker">Todavía hay lugar para algo rico</p>
+        <h1>Tu carrito está vacío</h1>
+        <p className="text-secondary">Un buen plan empieza eligiendo tu favorita.</p>
+        <Button as={Link} to="/catalogo">Explorar el menú <span aria-hidden="true">↗</span></Button>
       </div>
     )
   }
@@ -29,7 +31,9 @@ function CarritoVista({ items = [], eliminarDelCarrito, cambiarCantidad, totalPr
   // Vista con la tabla de productos y el resumen de compra
   return (
     <div className="py-4">
-      <h2 className="mb-4">Tu carrito</h2>
+      <p className="section-kicker">Ya casi está el plan</p>
+      <h1 className="mb-2">Tu carrito</h1>
+      <p className="text-secondary mb-4">Revisa tu selección antes de confirmar el pedido.</p>
 
       <Table striped bordered hover responsive className="align-middle">
         <thead className="table-light text-center">
@@ -43,7 +47,7 @@ function CarritoVista({ items = [], eliminarDelCarrito, cambiarCantidad, totalPr
         </thead>
         <tbody>
           {items.map((item) => (
-            <tr key={item.id} className="text-center">
+            <tr key={claveItem(item)} className="text-center">
               <td className="text-start fw-semibold">{nombreProducto(item)}</td>
               <td>${Number(item.precio).toFixed(2)}</td>
               <td>
@@ -51,7 +55,8 @@ function CarritoVista({ items = [], eliminarDelCarrito, cambiarCantidad, totalPr
                   <Button
                     variant="outline-secondary"
                     size="sm"
-                    onClick={() => cambiarCantidad(item.id, item.cantidad - 1)}
+                    aria-label={`Quitar una unidad de ${nombreProducto(item)}`}
+                    onClick={() => cambiarCantidad(claveItem(item), item.cantidad - 1)}
                   >
                     -
                   </Button>
@@ -59,7 +64,8 @@ function CarritoVista({ items = [], eliminarDelCarrito, cambiarCantidad, totalPr
                   <Button
                     variant="outline-secondary"
                     size="sm"
-                    onClick={() => cambiarCantidad(item.id, item.cantidad + 1)}
+                    aria-label={`Añadir una unidad de ${nombreProducto(item)}`}
+                    onClick={() => cambiarCantidad(claveItem(item), item.cantidad + 1)}
                   >
                     +
                   </Button>
@@ -72,7 +78,7 @@ function CarritoVista({ items = [], eliminarDelCarrito, cambiarCantidad, totalPr
                 <Button
                   variant="danger"
                   size="sm"
-                  onClick={() => eliminarDelCarrito(item.id)}
+                  onClick={() => eliminarDelCarrito(claveItem(item))}
                 >
                   Eliminar
                 </Button>
@@ -82,7 +88,7 @@ function CarritoVista({ items = [], eliminarDelCarrito, cambiarCantidad, totalPr
         </tbody>
       </Table>
 
-      <div className="d-flex justify-content-end align-items-center mt-4 p-3 bg-light rounded border">
+      <div className="cart-total d-flex justify-content-end align-items-center mt-4 p-4">
         <h4 className="fw-bold mb-0 text-dark">
           Total: <span className="text-primary">${Number(totalPrecio).toFixed(2)}</span>
         </h4>

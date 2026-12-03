@@ -11,7 +11,7 @@ import httpx
 from types import SimpleNamespace
 from postgrest.exceptions import APIError
 from werkzeug.security import generate_password_hash, check_password_hash
-from flask import jsonify
+from flask import jsonify, Response
 import auth_supabase
 import app as backend
 
@@ -64,7 +64,9 @@ class Consulta:
                 query=f'UPDATE {self.tabla} t SET {asignaciones}{where} RETURNING *'
             return SimpleNamespace(data=sql(query,params))
         relaciones={
+            'proveedores': "(SELECT jsonb_build_object('nombre',p.nombre) FROM proveedores p WHERE p.id=t.proveedor_id)",
             'inventario': "(SELECT to_jsonb(i) FROM inventario i WHERE i.producto_id=t.id)",
+            'insumos': "(SELECT to_jsonb(i) FROM insumos i WHERE i.id=t.insumo_id)",
             'productos': "(SELECT to_jsonb(p) FROM productos p WHERE p.id=t.producto_id)",
             'usuarios': "(SELECT to_jsonb(u)-'password_hash' FROM usuarios u WHERE u.id="+ ('t.vendedor_id' if self.tabla=='ventas' else 't.usuario_id')+")",
             'detalle_pedidos': "COALESCE((SELECT jsonb_agg(to_jsonb(d)) FROM detalle_pedidos d WHERE d.pedido_id=t.id),'[]'::jsonb)",
@@ -83,6 +85,8 @@ class Consulta:
 
 
 class DB:
+    @property
+    def storage(self): return StoragePrueba()
     def table(self, nombre): return Consulta(nombre)
     def rpc(self, nombre, argumentos):
         class RPC:
@@ -104,6 +108,26 @@ class DB:
 sesiones = {}
 refresh_revocados = set()
 recuperaciones = {}
+enlaces_hash = {}
+imagenes_prueba = {}
+
+
+class StoragePrueba:
+    def from_(self, bucket):
+        assert bucket == 'productos'
+        return self
+
+    def upload(self, ruta, contenido, opciones):
+        imagenes_prueba[ruta] = (contenido, opciones['content-type'])
+
+    def get_public_url(self, ruta):
+        return 'http://127.0.0.1:5059/__test/imagen/' + ruta
+
+
+@backend.app.get('/__test/imagen/<ruta>')
+def imagen_prueba(ruta):
+    contenido, mime = imagenes_prueba[ruta]
+    return Response(contenido, content_type=mime)
 
 
 def nueva_sesion(user_id):
@@ -117,6 +141,11 @@ def nueva_sesion(user_id):
 
 def auth_falso(method, path, datos=None, token=None):
     ruta = path.split('?')[0]
+    if ruta == '/verify':
+        enlace = enlaces_hash.pop(datos['token_hash'], None)
+        if not enlace or datos['type'] != 'recovery':
+            raise auth_supabase.AuthFailure(403, 'otp_expired')
+        return nueva_sesion(enlace)
     if ruta == '/user':
         if token not in sesiones: raise auth_supabase.AuthFailure(401)
         identidad = sesiones[token]['user']
@@ -146,6 +175,9 @@ def auth_falso(method, path, datos=None, token=None):
         if users:
             sesion = nueva_sesion(users[0]['id'])
             recuperaciones[datos['email']] = '/restablecer#access_token=' + sesion['access_token'] + '&refresh_token=' + sesion['refresh_token'] + '&type=recovery&expires_in=3600'
+            token_hash = uuid.uuid4().hex
+            enlaces_hash[token_hash] = users[0]['id']
+            recuperaciones[datos['email'] + ':hash'] = '/restablecer?token_hash=' + token_hash + '&type=recovery'
         return {}
     if ruta == '/logout':
         anterior = sesiones.get(token)
@@ -163,15 +195,34 @@ def enlace_prueba(email):
     return jsonify({'url': recuperaciones[email]})
 
 
+def sembrar_datos():
+    sesiones.clear(); refresh_revocados.clear(); recuperaciones.clear(); enlaces_hash.clear()
+    imagenes_prueba.clear()
+    httpx.post('http://127.0.0.1:54329/reset', timeout=15).raise_for_status()
+    password = generate_password_hash('Prueba123!')
+    for email, roles in [('cliente@example.test', ['CLIENTE']), ('vendedor@example.test', ['VENDEDOR']),
+                         ('admin@example.test', ['CLIENTE', 'ADMINISTRADOR'])]:
+        sql('INSERT INTO usuarios(nombre,email,password_hash,roles) VALUES($1,$2,$3,$4::text[])',
+            [email.split('@')[0], email, password, roles])
+    sql("INSERT INTO categorias(nombre) VALUES('Pizzas')")
+    for tamano, precio in [('Mediana', 12), ('Familiar', 20)]:
+        DB().rpc('crear_producto_con_inventario', {'p_producto': {
+            'nombre': 'Pizza prueba', 'tamano': tamano, 'precio': precio, 'categoria_id': 1,
+            'imagen': 'https://placehold.co/400x300?text=Pizza'}, 'p_stock_inicial': 10}).execute()
+
+
+@backend.app.post('/__test/reiniciar')
+def reiniciar_prueba():
+    # Solo existe en este servidor aislado, jamás se importa desde app.py.
+    sembrar_datos()
+    return jsonify({'status': 'success'})
+
+
 if __name__=='__main__':
     backend.get_supabase_client=lambda: DB()
     backend.solicitar=auth_falso
     auth_supabase.solicitar=auth_falso
     os.environ['TELEGRAM_ENABLED']='0'; os.environ['ASSISTANT_ENABLED']='0'
-    password=generate_password_hash('Prueba123!')
-    for email,roles in [('cliente@example.test',['CLIENTE']),('vendedor@example.test',['VENDEDOR']),('admin@example.test',['CLIENTE','ADMINISTRADOR'])]:
-        sql('INSERT INTO usuarios(nombre,email,password_hash,roles) VALUES($1,$2,$3,$4::text[])',[email.split('@')[0],email,password,roles])
-    sql("INSERT INTO categorias(nombre) VALUES('Pizzas')")
-    for tamano,precio in [('Mediana',12),('Familiar',20)]:
-        DB().rpc('crear_producto_con_inventario',{'p_producto':{'nombre':'Pizza prueba','tamano':tamano,'precio':precio,'categoria_id':1,'imagen':'https://placehold.co/400x300?text=Pizza'},'p_stock_inicial':10}).execute()
+    os.environ['CAPTCHA_SITE_KEY']=''; os.environ['CAPTCHA_SECRET_KEY']=''
+    sembrar_datos()
     backend.app.run(host='127.0.0.1',port=5059,debug=False)

@@ -3,8 +3,11 @@
 Desde backend/: venv/bin/python verificar_supabase.py
 No imprime credenciales ni datos personales y no modifica registros.
 """
+import argparse
+import base64
 import os
 import sys
+import uuid
 
 import httpx
 from postgrest.exceptions import APIError
@@ -13,7 +16,27 @@ from supabase import ClientOptions, create_client
 import app
 
 
-def verificar():
+def probar_storage(db):
+    """Sube y retira una imagen temporal; nunca modifica productos."""
+    ruta = f'verificacion/{uuid.uuid4().hex}.png'
+    imagen = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
+    bucket = db.storage.from_('productos')
+    subido = False
+    try:
+        bucket.upload(ruta, imagen, {'content-type': 'image/png', 'upsert': 'false'})
+        subido = True
+        respuesta = httpx.get(bucket.get_public_url(ruta), timeout=15)
+        respuesta.raise_for_status()
+        if respuesta.content != imagen:
+            raise RuntimeError('El contenido recuperado difiere de la imagen subida.')
+        print('OK Storage real: imagen PNG subida y recuperada por URL pública.')
+    finally:
+        if subido:
+            bucket.remove([ruta])
+            print('OK Storage real: imagen temporal eliminada; no se modificaron productos.')
+
+
+def verificar(probar_imagen=False):
     url = os.getenv('SUPABASE_URL', '').strip().split('/rest/v1')[0].rstrip('/')
     key = os.getenv('SUPABASE_KEY', '').strip()
     if not url or not key or 'tu-proyecto' in url:
@@ -25,13 +48,18 @@ def verificar():
     ))
     tablas = {
         'categorias': 'id,nombre,activo',
-        'productos': 'id,tamano,precio,activo',
+        'productos': 'id,tamano,precio,activo,receta_version,especial',
         'inventario': 'producto_id,stock_actual,stock_minimo',
         'usuarios': 'id,roles,auth_user_id',
-        'pedidos': 'id,estado,stock_descontado',
-        'detalle_pedidos': 'id,pedido_id,nombre_producto,tamano',
+        'pedidos': 'id,estado,stock_descontado,insumos_reservados',
+        'detalle_pedidos': 'id,pedido_id,nombre_producto,tamano,sabores,receta_especial',
         'ventas': 'id,pedido_id,vendedor_id,metodo_pago',
         'historial_estados': 'id,pedido_id,estado_anterior,estado_nuevo',
+        'insumos': 'id,nombre,unidad,stock_actual,stock_minimo,activo,version,proveedor_id',
+        'receta_insumos': 'producto_id,insumo_id,cantidad,es_base',
+        'reservas_insumos': 'pedido_id,insumo_id,cantidad,reservado_en,consumido_en,devuelto_en',
+        'proveedores': 'id,nombre,telefono,email,direccion,activo,usuario_id,version,actualizado_en',
+        'notas_venta': 'id,numero,venta_id,usuario_id,emitida_en,datos',
     }
     errores = 0
     for tabla, campos in tablas.items():
@@ -44,6 +72,12 @@ def verificar():
             errores += 1
     if errores:
         return 1
+    try:
+        db.table('pedidos').select('observaciones').limit(0).execute()
+        print('OK 010: pedidos.observaciones accesible.')
+    except APIError:
+        print('PENDIENTE 010: aplique migrations/010_observaciones_pedido.sql antes de usar esta versión.')
+        errores += 1
     for rol in sorted(app.ROLES):
         resultado = db.table('usuarios').select('id', count='exact', head=True).contains('roles', [rol]).execute()
         print(f'Cuentas con {rol}: {resultado.count}')
@@ -73,13 +107,30 @@ def verificar():
               f'formatos={bucket.allowed_mime_types}.')
     except Exception:
         print('AVISO Storage: no se pudo consultar el bucket productos.')
+    if probar_imagen:
+        try:
+            probar_storage(db)
+        except Exception:
+            print('ERROR Storage: no se pudo completar la prueba de imagen temporal o su limpieza.')
+            errores += 1
     print('Diagnóstico de lectura terminado. La compra, los cobros y los permisos aún requieren aceptación.')
-    return 0
+    try:
+        config = app.configuracion_captcha()
+        print('CAPTCHA: ' + ('configurado; requiere prueba con el dominio real.' if config['habilitado'] else
+                            'sin claves; pendiente activación para producción.'))
+    except app.CaptchaError:
+        print('ERROR CAPTCHA: configuración incompleta.')
+        errores += 1
+    return 1 if errores else 0
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--probar-storage', action='store_true',
+                        help='Subir, recuperar y eliminar una imagen temporal, sin modificar productos.')
+    args = parser.parse_args()
     try:
-        sys.exit(verificar())
+        sys.exit(verificar(args.probar_storage))
     except (httpx.HTTPError, APIError):
         print('ERROR: no se pudo completar la consulta. Revise red, estado del proyecto y credenciales.')
         sys.exit(1)

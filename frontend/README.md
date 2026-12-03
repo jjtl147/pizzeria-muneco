@@ -4,11 +4,25 @@ React 19 + Vite + JavaScript, Bootstrap y React Bootstrap, React Router, Axios y
 Context API. Node y pnpm son necesarios.
 
 1. Ejecutar `pnpm install` dentro de `frontend/`.
-2. Copiar `.env.example` a `.env` y ajustar `VITE_API_URL` si Flask no está en
-   `http://localhost:5000`. Reiniciar Vite después de cambiar esa variable.
+2. La configuración de desarrollo funciona sin `.env`: Vite reenvía `/api` a
+   Flask en `http://127.0.0.1:5000`. Si se usa `.env`, `VITE_API_URL=/` conserva
+   ese comportamiento. Reiniciar Vite después de cambiar esa variable.
 3. Ejecutar `pnpm dev` y abrir la dirección que imprime Vite.
 
 `pnpm lint` revisa el código; `pnpm build` genera `dist/`.
+
+Para abrir desde el celular, mantener Flask iniciado y ejecutar, dentro de
+`frontend/`, `VITE_API_URL=/ pnpm run dev --host 0.0.0.0`. En la misma red se usa
+la dirección Network que indica Vite; con un enlace público de VS Code basta
+exponer el puerto de Vite. El navegador solicita `/api` en ese mismo enlace y
+Vite lo reenvía a Flask; no usar `localhost:5000` ni una IP privada como URL de
+API en el celular que accede por el enlace público.
+
+El proxy solo funciona en el servidor de desarrollo de Vite. Al desplegar
+`dist/`, el hosting debe reenviar `/api` al backend, o la compilación debe usar
+`VITE_API_URL` con la URL pública del backend. Para probar confirmación y
+recuperación de correo desde el enlace público, configurar también
+`FRONTEND_URL` y las URLs de retorno permitidas en Supabase Auth.
 
 Rutas públicas: inicio, catálogo, carrito, login, registro, `/recuperar`,
 `/restablecer` y `/auth/callback`. El registro puede requerir confirmar correo.

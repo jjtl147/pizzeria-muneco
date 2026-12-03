@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Alert, Button, Card, Col, Form, Row, Table } from 'react-bootstrap'
 import useConsulta from '../../hooks/useConsulta'
 import EstadoConsulta from '../../components/EstadoConsulta'
-import { dinero } from '../../utils/formato'
+import GraficoBarras from '../../components/GraficoBarras'
+import PanelDecisiones from '../../components/PanelDecisiones'
+import { dinero, nombreProducto } from '../../utils/formato'
 
 export default function Reportes() {
   const [desde, setDesde] = useState('')
@@ -16,7 +18,7 @@ export default function Reportes() {
     setRango({ desde, hasta })
   }
   function exportar() {
-    const filas = [['Producto', 'Tamaño', 'Cantidad', 'Total'], ...reporte.por_producto.map((p) => [p.nombre, p.tamano || '', p.cantidad, p.total])]
+    const filas = [['Producto', 'Tamaño', 'Cantidad', 'Importe antes de descuentos'], ...reporte.por_producto.map((p) => [p.nombre, p.tamano || '', p.cantidad, p.total])]
     // Evitar que un nombre de producto sea interpretado como fórmula en Excel.
     const celda = (valor) => `"${String(valor ?? '').replace(/^[=+@-]/, "'").replaceAll('"', '""')}"`
     const csv = '\uFEFF' + filas.map((f) => f.map(celda).join(',')).join('\r\n')
@@ -36,12 +38,22 @@ export default function Reportes() {
       <Row className="g-3 mb-4"><Col md={4}><Card body><h3 className="h6">Ventas cobradas</h3><strong className="fs-3">{dinero(reporte.total)}</strong></Card></Col>
         <Col md={4}><Card body><h3 className="h6">Cantidad de ventas</h3><strong className="fs-3">{reporte.cantidad}</strong></Card></Col>
         <Col md={4}><Card body><h3 className="h6">Promedio por venta</h3><strong className="fs-3">{dinero(reporte.cantidad ? reporte.total / reporte.cantidad : 0)}</strong></Card></Col></Row>
+      <Row className="g-3 mb-4">
+        <Col lg={6}><GraficoBarras titulo="Ingresos por día" descripcion="Total cobrado en cada día con ventas del periodo seleccionado."
+          datos={[...reporte.por_dia].sort((a, b) => a.fecha.localeCompare(b.fecha)).map((d) => ({ clave: d.fecha, etiqueta: d.fecha, valor: Number(d.total) }))}
+          formatear={dinero} /></Col>
+        <Col lg={6}><GraficoBarras titulo="Los 5 productos más vendidos" descripcion="Unidades vendidas y cobradas, separadas por tamaño."
+          datos={[...reporte.por_producto].sort((a, b) => Number(b.cantidad) - Number(a.cantidad) || nombreProducto(a).localeCompare(nombreProducto(b))).slice(0, 5)
+            .map((p, i) => ({ clave: i, etiqueta: nombreProducto(p), valor: Number(p.cantidad) }))}
+          formatear={(valor) => `${valor.toLocaleString('es-BO')} ${valor === 1 ? 'unidad' : 'unidades'}`} /></Col>
+      </Row>
       <h3 className="h5">Ventas por día</h3><Table responsive striped><thead><tr><th>Fecha</th><th>Ventas</th><th>Total</th></tr></thead><tbody>
         {reporte.por_dia.map((d) => <tr key={d.fecha}><td>{d.fecha}</td><td>{d.cantidad}</td><td>{dinero(d.total)}</td></tr>)}
       </tbody></Table><h3 className="h5">Métodos de pago</h3><Table responsive striped><thead><tr><th>Pago</th><th>Ventas</th><th>Total</th></tr></thead><tbody>
         {reporte.por_pago.map((p) => <tr key={p.metodo_pago}><td>{p.metodo_pago}</td><td>{p.cantidad}</td><td>{dinero(p.total)}</td></tr>)}
       </tbody></Table><div className="d-flex gap-3 align-items-center"><h3 className="h5">Ventas por producto y tamaño</h3><Button size="sm" variant="outline-primary" onClick={exportar}>Descargar CSV</Button></div>
-      <Table responsive striped><thead><tr><th>Producto</th><th>Tamaño</th><th>Unidades</th><th>Total</th></tr></thead><tbody>
+      <p className="text-secondary">El detalle por producto muestra los importes antes de descuentos. Las ventas cobradas y los ingresos por día ya incluyen los descuentos aplicados.</p>
+      <Table responsive striped><thead><tr><th>Producto</th><th>Tamaño</th><th>Unidades</th><th>Importe antes de descuentos</th></tr></thead><tbody>
         {reporte.por_producto.map((p, i) => <tr key={i}><td>{p.nombre}</td><td>{p.tamano || 'Único'}</td><td>{p.cantidad}</td><td>{dinero(p.total)}</td></tr>)}
       </tbody></Table><h3 className="h5">Consumo de productos en el periodo</h3>
       <Alert variant="info">Unidades reservadas o vendidas por pedidos no cancelados. No representa consumo de ingredientes.</Alert>
@@ -49,5 +61,7 @@ export default function Reportes() {
         {reporte.consumo.map((p, i) => <tr key={i}><td>{p.nombre}</td><td>{p.tamano || 'Único'}</td><td>{p.cantidad}</td></tr>)}
       </tbody></Table>
     </>}
+    <PanelDecisiones key={rango ? `${rango.desde}:${rango.hasta}` : 'sin-rango'}
+      reporte={rango && !consulta.cargando && !consulta.error ? reporte : null} rango={rango} />
   </>
 }

@@ -1,0 +1,8 @@
+.report-chart { list-style: none; padding: 0; margin: 0; max-height: 320px; overflow-y: auto; scrollbar-gutter: stable; }
+.report-chart-row { margin-bottom: 1rem; }
+.report-chart-row:last-child { margin-bottom: 0; }
+.report-chart-label { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .35rem; font-size: .9rem; }
+.report-chart-label span { overflow-wrap: anywhere; }
+.report-chart-label strong { white-space: nowrap; }
+.report-chart-track { height: 14px; border-radius: 4px; background: #f3ece5; overflow: hidden; }
+.report-chart-bar { height: 100%; border-radius: 4px; background: var(--bs-primary, #b94729); }

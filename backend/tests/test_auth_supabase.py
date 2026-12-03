@@ -100,6 +100,33 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(remoto.call_args_list[0].args, ('PUT', '/user', {'password': 'Nueva123!'}))
         self.assertEqual(remoto.call_args_list[1].args, ('POST', '/logout?scope=global'))
 
+    def test_verifica_token_hash_sin_aceptar_redirects_ni_tipos_arbitrarios(self):
+        with patch.object(app, 'solicitar', return_value=self.session) as remoto:
+            r = self.client.post('/api/auth/verificar-enlace', json={'tipo': 'recovery', 'token_hash': 'hash-unico'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json['token'], 'access')
+        remoto.assert_called_once_with('POST', '/verify', {'token_hash': 'hash-unico', 'type': 'recovery'})
+        with patch.object(app, 'solicitar') as remoto:
+            for data in [{'tipo': 'admin', 'token_hash': 'x'}, {'tipo': 'recovery'}, {'tipo': 'signup', 'token_hash': 123}]:
+                self.assertEqual(self.client.post('/api/auth/verificar-enlace', json=data).status_code, 400)
+            remoto.assert_not_called()
+
+    def test_password_actualizada_no_informa_falso_fallo_si_logout_falla(self):
+        with patch.object(app, 'identidad_supabase', return_value='uuid'), patch.object(app, 'solicitar',
+                side_effect=[{}, httpx.ConnectTimeout('privado')]):
+            r = self.client.put('/api/auth/password', json={'password': 'Nueva123!'}, headers={'Authorization': 'Bearer recovery'})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.json['sesiones_revocadas'])
+        self.assertIn('Contraseña actualizada.', r.json['mensaje'])
+        self.assertNotIn('privado', r.get_data(as_text=True))
+
+    def test_enlace_usado_y_password_repetida_tienen_mensajes_claros(self):
+        for codigo, esperado in [('otp_expired', 'ya fue utilizado'), ('same_password', 'diferente')]:
+            with patch.object(app, 'solicitar', side_effect=auth.AuthFailure(422, codigo)):
+                r = self.client.post('/api/auth/verificar-enlace', json={'tipo': 'recovery', 'token_hash': 'usado'})
+            self.assertEqual(r.status_code, 400)
+            self.assertIn(esperado, r.json['mensaje'])
+
     def test_peticion_auth_no_contamina_cliente_de_datos_ni_expone_errores(self):
         with patch.dict(os.environ, {'SUPABASE_URL': 'https://example.test', 'SUPABASE_KEY': 'solo-servidor'}):
             with patch.object(auth.httpx, 'request', return_value=httpx.Response(200, json={'id': 'uuid'})) as remoto:
