@@ -22,10 +22,11 @@ test('dueño configura especial y cliente compra combinaciones distintas del mis
   for (const [nombre, precio] of [['Especial E2E', 50], ['Pepperoni especial E2E', 40], ['Hawaiana especial E2E', 60], ['Jamon especial E2E', 70], ['Vegetal especial E2E', 30]]) {
     const p = await crear('/api/productos', { nombre, precio, tamano: 'Grande E2E', stock_inicial: 10 })
     productos.push(p)
-    const items = [{ insumo_id: masa.id, cantidad: '0.500', es_base: true }]
-    if (productos.length > 1) items.push({ insumo_id: topping.id, cantidad: '0.100' })
-    const r = await page.request.put(`${api}/api/recetas/${p.id}`, { headers, data: { version: 0, items } })
-    expect(r.status()).toBe(200)
+    if (productos.length > 1) {
+      const items = [{ insumo_id: masa.id, cantidad: '0.500' }, { insumo_id: topping.id, cantidad: '0.100' }]
+      const r = await page.request.put(`${api}/api/recetas/${p.id}`, { headers, data: { version: 0, items } })
+      expect(r.status()).toBe(200)
+    }
   }
   const [esp, p1, p2, p3] = productos
   await page.getByRole('link', { name: 'Productos', exact: true }).click()

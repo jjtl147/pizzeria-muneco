@@ -74,7 +74,8 @@ WITH requisitos(migracion, descripcion, tipo, objeto, detalle) AS (
     ('012', 'Porcentaje histórico', 'columna', 'pedidos', 'cupon_porcentaje'),
     ('012', 'Integridad del cupón en pedido', 'restriccion', 'pedidos', 'pedidos_cupon_consistente'),
     ('012', 'Nota incluye descuento', 'cuerpo', 'public.generar_nota_venta(integer,integer)', 'cupon_codigo'),
-    ('013', 'Productos activos sin ventas en reporte', 'cuerpo', 'public.reporte_ventas(timestamp with time zone,timestamp with time zone)', 'ranking_productos')
+    ('013', 'Productos activos sin ventas en reporte', 'cuerpo', 'public.reporte_ventas(timestamp with time zone,timestamp with time zone)', 'ranking_productos'),
+    ('014', 'Combinadas usan las recetas completas de los sabores', 'cuerpo', 'public.crear_pedido_atomico(integer,text,text,text,jsonb)', 'sum(cantidad)/v_n')
 ), comprobaciones AS (
     SELECT r.*, COALESCE(CASE tipo
         WHEN 'tabla' THEN to_regclass(objeto) IS NOT NULL

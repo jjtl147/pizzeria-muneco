@@ -16,11 +16,11 @@ No se instala PostgreSQL en este Compose.
    cuentas, fotografías ni pedidos de prueba. Conservar sin cambios el proyecto
    al que apunta `backend/.env`.
 2. En el SQL Editor del proyecto **nuevo**, ejecutar `backend/schema.sql` y luego
-   los trece archivos de `backend/migrations/`, una vez cada uno y en orden
+   los catorce archivos de `backend/migrations/`, una vez cada uno y en orden
    numérico. `004` crea el bucket de imágenes. El proyecto nuevo ya tiene los
    esquemas `auth` y `storage`; no ejecutar `backend/tests/e2e/auth_schema.sql`.
    Ejecutar `backend/diagnosticos/verificar_migraciones.sql` en el proyecto nuevo:
-   las filas 001–013 deben indicar `OK`.
+   las filas 001–014 deben indicar `OK`.
 3. En **Supabase Auth → URL Configuration** del proyecto nuevo, configurar Site URL
    `https://pizzeriamuneco.sociest.org` y permitir las redirecciones exactas
    `https://pizzeriamuneco.sociest.org/auth/callback` y

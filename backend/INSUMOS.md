@@ -101,9 +101,10 @@ y credenciales del estudiante. Consultar `ASISTENTE_TELEGRAM.md`.
 
 ## Pizzas especiales
 
-La migración 007 añade la receta base de cada especial y las porciones de los
-sabores elegidos. Marcar los ingredientes de base común en las recetas de sabores
-evita descontarlos dos veces. Ver [PIZZA_ESPECIAL.md](PIZZA_ESPECIAL.md).
+La migración 014 hace que una pizza especial use automáticamente la mitad o un
+cuarto de la receta completa de cada sabor elegido. No se configura receta
+propia para la especial ni se marcan ingredientes en los sabores. Ver
+[PIZZA_ESPECIAL.md](PIZZA_ESPECIAL.md).
 
 ## Proveedor principal (migración 008)
 

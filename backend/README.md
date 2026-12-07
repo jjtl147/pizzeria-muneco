@@ -1,9 +1,9 @@
 # Backend de Pizzería Muñeco
 
-Último ajuste: reportes de ventas para comparar períodos, revisar productos con
-cero ventas y consultar ingresos mensuales. En una base actualizada hasta 012,
-aplicar únicamente `migrations/013_reportes_decisiones.sql`. Conserva ventas,
-pedidos y catálogo existentes. Para revisar las trece migraciones, copiar completo
+Último ajuste: pizzas combinadas calculadas a partir de las recetas completas de
+los sabores elegidos. En una base actualizada hasta 013, aplicar únicamente
+`migrations/014_combinadas_recetas_automaticas.sql`. Conserva ventas, pedidos y
+catálogo existentes. Para revisar las catorce migraciones, copiar completo
 [`diagnosticos/verificar_migraciones.sql`](diagnosticos/verificar_migraciones.sql)
 en Supabase → SQL Editor y ejecutar con el rol postgres. Devuelve una fila por
 migración, con estado, comprobaciones y cambios pendientes. Solo consulta datos
@@ -233,7 +233,9 @@ Referencias: [bloqueos PostgreSQL](https://www.postgresql.org/docs/current/expli
 
 Aplicar la migración `007_pizza_especial.sql` después de 006. El administrador
 configura sabores, cantidades y precios por tamaño; el cliente combina mitades o
-cuartos. Ver [configuración y recetas](PIZZA_ESPECIAL.md).
+cuartos. Después de 013, aplicar `014_combinadas_recetas_automaticas.sql` para
+calcular el consumo a partir de las recetas completas de los sabores, sin receta
+propia de la especial. Ver [configuración y recetas](PIZZA_ESPECIAL.md).
 
 ## Proveedores
 

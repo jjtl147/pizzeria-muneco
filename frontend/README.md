@@ -18,6 +18,16 @@ exponer el puerto de Vite. El navegador solicita `/api` en ese mismo enlace y
 Vite lo reenvía a Flask; no usar `localhost:5000` ni una IP privada como URL de
 API en el celular que accede por el enlace público.
 
+Si el acceso se hace por Dev Tunnels y el inicio de sesión queda detenido en la
+verificación de seguridad, agregar el hostname exacto del túnel (sin `https://`
+ni `/`) al widget Turnstile configurado en `backend/.env`. No agregar el dominio
+general `devtunnels.ms`, porque autorizaría túneles ajenos. Reiniciar el navegador
+de la tablet y comprobar que `/api/auth/config` responde por el mismo enlace.
+Si se usa registro o recuperación por correo, configurar además `FRONTEND_URL`
+con el enlace HTTPS del túnel y permitir sus rutas `/auth/callback` y
+`/restablecer` en Supabase Auth. Para una prueba sin Turnstile, usar únicamente
+claves de prueba en el entorno local; nunca en producción.
+
 El proxy solo funciona en el servidor de desarrollo de Vite. Al desplegar
 `dist/`, el hosting debe reenviar `/api` al backend, o la compilación debe usar
 `VITE_API_URL` con la URL pública del backend. Para probar confirmación y

@@ -1,4 +1,4 @@
--- Ejecutar en una base aislada con migraciones 001–007.
+-- Ejecutar en una base aislada con migraciones 001–014.
 BEGIN;
 DO $$
 DECLARE a INTEGER; c INTEGER; h INTEGER; p INTEGER; j INTEGER; esp INTEGER;
@@ -14,9 +14,9 @@ BEGIN
     r:=crear_producto_con_inventario('{"nombre":"Pepperoni SQL","precio":40,"tamano":"Grande"}',10); s1:=(r->>'id')::INTEGER;
     r:=crear_producto_con_inventario('{"nombre":"Jamon SQL","precio":60,"tamano":"Grande"}',10); s2:=(r->>'id')::INTEGER;
     r:=crear_producto_con_inventario('{"nombre":"Pequena SQL","precio":20,"tamano":"Pequena"}',10); otro:=(r->>'id')::INTEGER;
-    PERFORM guardar_receta(a,esp,0,jsonb_build_array(jsonb_build_object('insumo_id',h,'cantidad',0.5)));
-    PERFORM guardar_receta(a,s1,0,jsonb_build_array(jsonb_build_object('insumo_id',h,'cantidad',0.5,'es_base',TRUE),jsonb_build_object('insumo_id',p,'cantidad',0.15)));
-    PERFORM guardar_receta(a,s2,0,jsonb_build_array(jsonb_build_object('insumo_id',h,'cantidad',0.5,'es_base',TRUE),jsonb_build_object('insumo_id',j,'cantidad',0.1)));
+    -- La especial no tiene receta; cada sabor tiene su receta completa.
+    PERFORM guardar_receta(a,s1,0,jsonb_build_array(jsonb_build_object('insumo_id',h,'cantidad',0.5),jsonb_build_object('insumo_id',p,'cantidad',0.15)));
+    PERFORM guardar_receta(a,s2,0,jsonb_build_array(jsonb_build_object('insumo_id',h,'cantidad',0.5),jsonb_build_object('insumo_id',j,'cantidad',0.1)));
     cfg:=jsonb_build_object('cantidades',jsonb_build_array(2),'sabores',jsonb_build_array(s1,s2),'regla_precio','FIJO');
     fallo:=FALSE;
     BEGIN PERFORM configurar_pizza_especial(c,esp,cfg); EXCEPTION WHEN SQLSTATE 'P0001' THEN fallo:=TRUE; END;
@@ -28,9 +28,13 @@ BEGIN
         OR (SELECT stock_actual FROM insumos WHERE id=p)<>9.85 OR (SELECT stock_actual FROM insumos WHERE id=j)<>9.9
         OR (SELECT stock_actual FROM inventario WHERE producto_id=esp)<>8
         OR (SELECT stock_actual FROM inventario WHERE producto_id=s1)<>10 THEN
-        RAISE EXCEPTION 'Precio, base única, proporciones o stock incorrectos';
+        RAISE EXCEPTION 'Precio, media receta de cada sabor o stock incorrectos';
     END IF;
     IF jsonb_array_length(r->'detalles'->0->'sabores')<>2 THEN RAISE EXCEPTION 'Falta composición histórica'; END IF;
+    IF (SELECT (x->>'cantidad')::NUMERIC FROM jsonb_array_elements(r->'detalles'->0->'receta_especial') x
+        WHERE (x->>'insumo_id')::INTEGER=h)<>0.5 THEN
+        RAISE EXCEPTION 'La masa compartida no suma una pizza completa';
+    END IF;
     PERFORM guardar_receta(a,s1,1,jsonb_build_array(jsonb_build_object('insumo_id',p,'cantidad',1)));
     PERFORM cambiar_estado_pedido(a,pedido,'CANCELADO');
     PERFORM cambiar_estado_pedido(a,pedido,'CANCELADO');

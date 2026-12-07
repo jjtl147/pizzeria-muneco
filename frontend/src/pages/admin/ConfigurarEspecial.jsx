@@ -41,7 +41,7 @@ export default function ConfigurarEspecial({ producto, cerrar, guardada }) {
   }
   return <Card className="mb-4"><Card.Body>
     <h3 className="h5">Pizza configurable: {nombreProducto(producto)}</h3>
-    <p>Cada tamaño conserva su precio y stock. Configura su receta base en Recetas. En cada sabor, marca los ingredientes de base común para excluirlos de esta combinación.</p>
+    <p>Cada tamaño conserva su precio y stock. Selecciona las pizzas que podrán combinarse; al hacer un pedido se tomará automáticamente la mitad o un cuarto de la receta completa de cada sabor elegido. No necesitas crear una receta para esta pizza configurable.</p>
     {error && <Alert variant="danger">{error}</Alert>}
     {cargando && <p role="status">Cargando sabores...</p>}
     <Form onSubmit={guardar}><fieldset disabled={ocupado || cargando}>

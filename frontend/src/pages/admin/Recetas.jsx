@@ -31,7 +31,7 @@ function EditorReceta({ producto, cerrar, guardada }) {
           pagina += 1
         }
         if (!controller.signal.aborted) {
-          setItems(receta.data.data.items.map((item) => ({ insumo_id: item.insumo_id, cantidad: item.cantidad, es_base: Boolean(item.es_base) })))
+          setItems(receta.data.data.items.map((item) => ({ insumo_id: item.insumo_id, cantidad: item.cantidad })))
           setVersion(receta.data.data.receta_version)
           setInsumos(disponibles)
         }
@@ -53,7 +53,7 @@ function EditorReceta({ producto, cerrar, guardada }) {
     setError('')
     try {
       await api.put(`/api/recetas/${producto.id}`, { version,
-        items: items.map((item) => ({ insumo_id: Number(item.insumo_id), cantidad: item.cantidad, es_base: Boolean(item.es_base) })) })
+        items: items.map((item) => ({ insumo_id: Number(item.insumo_id), cantidad: item.cantidad })) })
       guardada()
     } catch (err) {
       setError(mensajeError(err))
@@ -64,7 +64,7 @@ function EditorReceta({ producto, cerrar, guardada }) {
   return <Card className="mb-4"><Card.Body>
     <h3 className="h5">Receta de {nombreProducto(producto)} · #{producto.id}</h3>
     <p>Indica cuánto insumo necesita <strong>una unidad de este producto y tamaño</strong>.</p>
-    <p className="small text-secondary">Para sabores combinables, marca masa, salsa y otros ingredientes que ya incluye la base de la especial. Una pizza normal usa toda su receta; la especial usa su propia base más las porciones de ingredientes sin esa marca.</p>
+    <p className="small text-secondary">Si esta pizza se ofrece como sabor de una combinada, el sistema tomará automáticamente la mitad o un cuarto de esta receta completa.</p>
     {error && <Alert variant="danger">{error}{conflicto && ' Cierra la edición y abre de nuevo la receta para cargar la versión vigente.'}</Alert>}
     {cargando && <p role="status">Cargando receta e insumos...</p>}
     {!cargando && version !== null && <Form onSubmit={guardar}><fieldset disabled={ocupado || conflicto}>
@@ -80,8 +80,6 @@ function EditorReceta({ producto, cerrar, guardada }) {
           <Form.Group as={Col} md={4} controlId={`receta-cantidad-${indice}`}><Form.Label>Cantidad por producto {insumo ? `(${insumo.unidad})` : ''}</Form.Label>
             <Form.Control type="number" min="0.001" max="999999999.999" step="0.001" required value={item.cantidad} onChange={(e) => cambiar(indice, 'cantidad', e.target.value)} />
           </Form.Group>
-          <Col xs={12}><Form.Check id={`receta-base-${indice}`} label={`Base común del sabor (ingrediente ${indice + 1})`}
-            checked={Boolean(item.es_base)} onChange={(e) => cambiar(indice, 'es_base', e.target.checked)} /></Col>
           <Col md={2}><Button variant="outline-danger" className="w-100" aria-label={`Quitar insumo ${indice + 1}`} onClick={() => setItems(items.filter((_, i) => i !== indice))}>Quitar</Button></Col>
         </Row>
       })}
@@ -104,7 +102,7 @@ export default function Recetas() {
   return <>
     <h2 className="h4">Recetas por producto y tamaño</h2>
     <p className="text-secondary">Al confirmar un pedido se reservan los insumos de su receta. Si se cancela, se devuelven las cantidades reservadas.</p>
-    <Alert variant="info">Los productos sin receta no descuentan insumos. Configura la receta de cada producto elaborado para incluirlo en el control de ingredientes.</Alert>
+    <Alert variant="info">Configura la receta completa de cada sabor. Las pizzas combinadas calculan su consumo a partir de las recetas de los sabores elegidos.</Alert>
     <p>Comprueba el código y el estado del producto: una receta pertenece a esa opción, aunque otra tenga el mismo nombre.
       {' '}Las modificaciones se aplican a pedidos nuevos; los ya registrados conservan la receta que tenían al confirmarse.</p>
     {mensaje && <Alert variant="success" role="status">{mensaje}</Alert>}
@@ -117,8 +115,9 @@ export default function Recetas() {
     <Table responsive striped className="align-middle"><thead><tr><th>Código</th><th>Producto</th><th>Estado</th><th>Receta</th><th>Acciones</th></tr></thead>
       <tbody>{productos.data.map((producto) => <tr key={producto.id}>
         <td>#{producto.id}</td><td>{nombreProducto(producto)}</td><td>{producto.activo ? 'Activo' : 'Inactivo'}</td>
-        <td><Badge bg={producto.receta_version ? 'success' : 'secondary'}>{producto.receta_version ? 'Revisada' : 'Sin configurar'}</Badge></td>
-        <td><Button size="sm" disabled={Boolean(seleccion)} onClick={() => { setSeleccion(producto); setMensaje('') }}>Editar receta</Button></td>
+        <td>{producto.especial ? <Badge bg="info">Calculada por sabores</Badge>
+          : <Badge bg={producto.receta_version ? 'success' : 'secondary'}>{producto.receta_version ? 'Revisada' : 'Sin configurar'}</Badge>}</td>
+        <td>{!producto.especial && <Button size="sm" disabled={Boolean(seleccion)} onClick={() => { setSeleccion(producto); setMensaje('') }}>Editar receta</Button>}</td>
       </tr>)}</tbody>
     </Table>
     <Paginacion pagina={pagina} cambiar={setPagina} {...productos} />

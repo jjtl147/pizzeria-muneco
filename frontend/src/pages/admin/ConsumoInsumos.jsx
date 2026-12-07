@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { Alert, Button, Form, Table } from 'react-bootstrap'
 import useConsulta from '../../hooks/useConsulta'
 import EstadoConsulta from '../../components/EstadoConsulta'
+import OrdenReporte from '../../components/OrdenReporte'
 
 const cantidad = (valor) => Number(valor).toLocaleString('es-BO', { maximumFractionDigits: 3 })
 
 export default function ConsumoInsumos() {
   const [fecha, setFecha] = useState('')
   const [semana, setSemana] = useState('')
+  const [orden, setOrden] = useState({ campo: 'consumido', direccion: 'desc' })
   const consulta = useConsulta(semana ? `/api/reportes/consumo-insumos?${new URLSearchParams({ semana })}` : null)
 
   function consultar(evento) {
@@ -33,11 +35,18 @@ export default function ConsumoInsumos() {
       <p>Consumido: recetas de pedidos entregados durante la semana. Reservado: pedidos confirmados en esa semana, todavía sin entregar ni cancelar.</p>
       <p className="text-secondary">Los pedidos sin receta y los anteriores a la incorporación de insumos no tienen cantidades registradas. Los ajustes manuales de stock no se cuentan como consumo.</p>
       {consulta.data.length === 0 ? <Alert variant="info">No hay consumo ni reservas de insumos registrados para esta semana.</Alert>
-        : <Table responsive striped><thead><tr><th>Insumo</th><th>Unidad</th><th>Consumido</th><th>Reservado pendiente</th></tr></thead>
-          <tbody>{consulta.data.map((fila) => <tr key={`${fila.insumo_id}-${fila.nombre_insumo}-${fila.unidad}`}>
+        : <><OrdenReporte titulo="consumo de insumos" opciones={[["consumido", "Consumido"], ["reservado", "Reservado pendiente"], ["nombre_insumo", "Insumo"]]}
+          {...orden} cambiar={(campo, direccion) => setOrden({ campo, direccion })} />
+          <Table responsive striped><thead><tr><th>Insumo</th><th>Unidad</th><th>Consumido</th><th>Reservado pendiente</th></tr></thead>
+          <tbody>{[...consulta.data].sort((a, b) => {
+            const diferencia = orden.campo === 'nombre_insumo'
+              ? a.nombre_insumo.localeCompare(b.nombre_insumo, 'es')
+              : Number(a[orden.campo]) - Number(b[orden.campo])
+            return (orden.direccion === 'asc' ? 1 : -1) * diferencia || a.nombre_insumo.localeCompare(b.nombre_insumo, 'es')
+          }).map((fila) => <tr key={`${fila.insumo_id}-${fila.nombre_insumo}-${fila.unidad}`}>
             <td>{fila.nombre_insumo}</td><td>{fila.unidad}</td><td>{cantidad(fila.consumido)}</td><td>{cantidad(fila.reservado)}</td>
           </tr>)}</tbody>
-        </Table>}
+        </Table></>}
     </>}
   </>
 }

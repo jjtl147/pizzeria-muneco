@@ -3,6 +3,7 @@ import { Alert, Button, Card, Col, Form, Row } from 'react-bootstrap'
 import useConsulta from '../hooks/useConsulta'
 import EstadoConsulta from './EstadoConsulta'
 import GraficoBarras from './GraficoBarras'
+import OrdenReporte from './OrdenReporte'
 import { dinero, nombreProducto } from '../utils/formato'
 import { diasInclusivos, fechasValidas, productosMenosVendidos, ventasPorMes,
   ventasPorSemana, variacionPorcentual } from '../utils/reportes'
@@ -24,6 +25,7 @@ export default function PanelDecisiones({ reporte, rango }) {
   const [errorFechas, setErrorFechas] = useState('')
   const [anio, setAnio] = useState(String(anioActual))
   const [anioConsultado, setAnioConsultado] = useState(null)
+  const [ordenAnual, setOrdenAnual] = useState({ campo: 'mes', direccion: 'asc' })
   const previa = useConsulta(periodoPrevio ? `/api/reportes/ventas?${new URLSearchParams(periodoPrevio)}` : null)
   const anual = useConsulta(anioConsultado ? `/api/reportes/ventas?${new URLSearchParams({
     desde: `${anioConsultado}-01-01`, hasta: `${anioConsultado}-12-31` })}` : null)
@@ -53,6 +55,11 @@ export default function PanelDecisiones({ reporte, rango }) {
   const anterioresListos = Boolean(comparar && rango && periodoPrevio && reporte && datosPrevios
     && !previa.cargando && !previa.error)
   const promedio = (datos) => Number(datos.cantidad) ? Number(datos.total) / Number(datos.cantidad) : 0
+  const mesesAnuales = anioConsultado && datosAnuales ? ventasPorMes(datosAnuales, anioConsultado) : []
+  const mesesOrdenados = [...mesesAnuales].sort((a, b) => {
+    const diferencia = ordenAnual.campo === 'mes' ? a.clave - b.clave : a.valor - b.valor
+    return (ordenAnual.direccion === 'asc' ? 1 : -1) * diferencia || a.clave - b.clave
+  })
 
   return <>
     {rango && reporte && <>
@@ -120,9 +127,14 @@ export default function PanelDecisiones({ reporte, rango }) {
       <Button type="submit" disabled={anual.cargando}>Consultar año</Button>
     </Form>
     <EstadoConsulta {...anual} />
-    {anioConsultado && datosAnuales && !anual.cargando && !anual.error &&
+    {anioConsultado && datosAnuales && !anual.cargando && !anual.error && <>
+      <Row className="g-3 mb-3"><Col md={4}><Card body><h4 className="h6">Total cobrado en {anioConsultado}</h4>
+        <strong className="fs-3">{dinero(datosAnuales.total)}</strong></Card></Col></Row>
+      <OrdenReporte titulo="ventas mensuales" opciones={[["mes", "Mes"], ["total", "Total cobrado"]]}
+        {...ordenAnual} cambiar={(campo, direccion) => setOrdenAnual({ campo, direccion })} />
       <Row className="g-3 mb-4"><Col lg={8}><GraficoBarras titulo={`Ventas mensuales de ${anioConsultado}`}
-        descripcion="Total cobrado de enero a diciembre; los meses sin ventas se muestran con cero."
-        datos={ventasPorMes(datosAnuales, anioConsultado)} formatear={dinero} /></Col></Row>}
+        descripcion="Total cobrado por mes; los meses sin ventas se muestran con cero."
+        datos={mesesOrdenados} formatear={dinero} /></Col></Row>
+    </>}
   </>
 }
