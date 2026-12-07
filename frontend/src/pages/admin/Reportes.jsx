@@ -24,9 +24,7 @@ export default function Reportes() {
   const [hasta, setHasta] = useState('')
   const [rango, setRango] = useState(null)
   const [ordenDia, setOrdenDia] = useState({ campo: 'fecha', direccion: 'asc' })
-  const [ordenPago, setOrdenPago] = useState({ campo: 'cantidad', direccion: 'desc' })
   const [ordenProducto, setOrdenProducto] = useState({ campo: 'cantidad', direccion: 'desc' })
-  const [ordenConsumo, setOrdenConsumo] = useState({ campo: 'cantidad', direccion: 'desc' })
   const consulta = useConsulta(rango ? `/api/reportes/ventas?${new URLSearchParams(rango)}` : null)
   const reporte = !Array.isArray(consulta.data) ? consulta.data : null
   function consultar(e) {
@@ -70,22 +68,14 @@ export default function Reportes() {
       <Table responsive striped><thead><tr><th>Fecha</th><th>Ventas</th><th>Total</th></tr></thead><tbody>
         {ordenarFilas(reporte.por_dia, ordenDia.campo, ordenDia.direccion).map((d) => <tr key={d.fecha}><td>{d.fecha}</td><td>{d.cantidad}</td><td>{dinero(d.total)}</td></tr>)}
       </tbody></Table><h3 className="h5">Métodos de pago</h3>
-      <OrdenReporte titulo="métodos de pago" opciones={[["cantidad", "Número de ventas"], ["total", "Total cobrado"], ["metodo_pago", "Método"]]}
-        {...ordenPago} cambiar={(campo, direccion) => setOrdenPago({ campo, direccion })} />
       <Table responsive striped><thead><tr><th>Pago</th><th>Ventas</th><th>Total</th></tr></thead><tbody>
-        {ordenarFilas(reporte.por_pago, ordenPago.campo, ordenPago.direccion).map((p) => <tr key={p.metodo_pago}><td>{p.metodo_pago}</td><td>{p.cantidad}</td><td>{dinero(p.total)}</td></tr>)}
+        {ordenarFilas(reporte.por_pago, 'cantidad', 'desc').map((p) => <tr key={p.metodo_pago}><td>{p.metodo_pago}</td><td>{p.cantidad}</td><td>{dinero(p.total)}</td></tr>)}
       </tbody></Table><div className="d-flex gap-3 align-items-center"><h3 className="h5">Ventas por producto y tamaño</h3><Button size="sm" variant="outline-primary" onClick={exportar}>Descargar CSV</Button></div>
       <p className="text-secondary">El detalle por producto muestra los importes antes de descuentos. Las ventas cobradas y los ingresos por día ya incluyen los descuentos aplicados.</p>
       <OrdenReporte titulo="ventas por producto" opciones={[["cantidad", "Unidades"], ["total", "Importe"], ["nombre", "Producto"]]}
         {...ordenProducto} cambiar={(campo, direccion) => setOrdenProducto({ campo, direccion })} />
       <Table responsive striped><thead><tr><th>Producto</th><th>Tamaño</th><th>Unidades</th><th>Importe antes de descuentos</th></tr></thead><tbody>
         {ordenarFilas(reporte.por_producto, ordenProducto.campo, ordenProducto.direccion).map((p, i) => <tr key={i}><td>{p.nombre}</td><td>{p.tamano || 'Único'}</td><td>{p.cantidad}</td><td>{dinero(p.total)}</td></tr>)}
-      </tbody></Table><h3 className="h5">Consumo de productos en el periodo</h3>
-      <Alert variant="info">Unidades reservadas o vendidas por pedidos no cancelados. No representa consumo de ingredientes.</Alert>
-      <OrdenReporte titulo="consumo de productos" opciones={[["cantidad", "Unidades"], ["nombre", "Producto"]]}
-        {...ordenConsumo} cambiar={(campo, direccion) => setOrdenConsumo({ campo, direccion })} />
-      <Table responsive striped><thead><tr><th>Producto</th><th>Tamaño</th><th>Unidades</th></tr></thead><tbody>
-        {ordenarFilas(reporte.consumo, ordenConsumo.campo, ordenConsumo.direccion).map((p, i) => <tr key={i}><td>{p.nombre}</td><td>{p.tamano || 'Único'}</td><td>{p.cantidad}</td></tr>)}
       </tbody></Table>
     </>}
     <PanelDecisiones key={rango ? `${rango.desde}:${rango.hasta}` : 'sin-rango'}

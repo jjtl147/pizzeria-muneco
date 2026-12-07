@@ -26,6 +26,7 @@ export default function PanelDecisiones({ reporte, rango }) {
   const [anio, setAnio] = useState(String(anioActual))
   const [anioConsultado, setAnioConsultado] = useState(null)
   const [ordenAnual, setOrdenAnual] = useState({ campo: 'mes', direccion: 'asc' })
+  const [ordenSemana, setOrdenSemana] = useState('original')
   const previa = useConsulta(periodoPrevio ? `/api/reportes/ventas?${new URLSearchParams(periodoPrevio)}` : null)
   const anual = useConsulta(anioConsultado ? `/api/reportes/ventas?${new URLSearchParams({
     desde: `${anioConsultado}-01-01`, hasta: `${anioConsultado}-12-31` })}` : null)
@@ -60,6 +61,9 @@ export default function PanelDecisiones({ reporte, rango }) {
     const diferencia = ordenAnual.campo === 'mes' ? a.clave - b.clave : a.valor - b.valor
     return (ordenAnual.direccion === 'asc' ? 1 : -1) * diferencia || a.clave - b.clave
   })
+  const semana = rango && reporte ? ventasPorSemana(reporte, rango.desde, rango.hasta) : []
+  const semanaOrdenada = ordenSemana === 'original' ? semana : [...semana].sort((a, b) =>
+    (ordenSemana === 'asc' ? 1 : -1) * (a.valor - b.valor) || a.clave - b.clave)
 
   return <>
     {rango && reporte && <>
@@ -76,7 +80,15 @@ export default function PanelDecisiones({ reporte, rango }) {
           formatear={(valor) => `${valor.toLocaleString('es-BO')} ${valor === 1 ? 'venta' : 'ventas'}`} /></Col>
         <Col lg={6}><GraficoBarras titulo="Promedio cobrado por día de la semana"
           descripcion="Incluye los días sin ventas para comparar de forma justa semanas completas o parciales."
-          datos={ventasPorSemana(reporte, rango.desde, rango.hasta)} formatear={dinero} /></Col>
+          datos={semanaOrdenada} formatear={dinero}
+          controles={<div className="d-flex gap-2 flex-wrap mb-3" role="group" aria-label="Orden del promedio por día de la semana">
+            <Button size="sm" variant={ordenSemana === 'asc' ? 'primary' : 'outline-primary'}
+              aria-pressed={ordenSemana === 'asc'} onClick={() => setOrdenSemana('asc')}>Ascendente</Button>
+            <Button size="sm" variant={ordenSemana === 'desc' ? 'primary' : 'outline-primary'}
+              aria-pressed={ordenSemana === 'desc'} onClick={() => setOrdenSemana('desc')}>Descendente</Button>
+            <Button size="sm" variant={ordenSemana === 'original' ? 'secondary' : 'outline-secondary'}
+              aria-pressed={ordenSemana === 'original'} onClick={() => setOrdenSemana('original')}>Restaurar</Button>
+          </div>} /></Col>
       </Row>
       {!('ranking_productos' in reporte) && <Alert variant="warning">
         Para ver los menos vendidos, aplica la migración 013 de reportes.
