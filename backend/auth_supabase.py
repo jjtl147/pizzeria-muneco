@@ -26,7 +26,9 @@ def solicitar(method, path, datos=None, token=None):
     headers = {'apikey': key}
     if token:
         headers['Authorization'] = f'Bearer {token}'
-    elif path.startswith('/admin/'):
+    elif path.startswith('/admin/') and not key.startswith('sb_secret_'):
+        # Las claves heredadas son JWT; las claves sb_secret_ se envían solo
+        # en apikey, porque no son JWT válidos para Authorization: Bearer.
         headers['Authorization'] = f'Bearer {key}'
     response = httpx.request(method, f'{url}/auth/v1{path}', headers=headers,
                             json=datos, timeout=15)

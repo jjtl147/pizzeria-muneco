@@ -46,9 +46,14 @@ def get_supabase_client() -> Client:
         url = url.split('/rest/v1')[0]
     url = url.rstrip('/')
 
-    return create_client(url, key, options=ClientOptions(
+    client = create_client(url, key, options=ClientOptions(
         auto_refresh_token=False, persist_session=False,
     ))
+    if key.startswith('sb_secret_'):
+        # supabase-py 2.31 aún añade la clave como Bearer. Las claves nuevas
+        # no son JWT: PostgREST y Storage deben recibirlas solo en apikey.
+        client.options.headers.pop('Authorization', None)
+    return client
 
 # Validaciones compartidas: los datos del navegador no son confiables.
 def datos_json():

@@ -11,7 +11,6 @@ import uuid
 
 import httpx
 from postgrest.exceptions import APIError
-from supabase import ClientOptions, create_client
 
 import app
 
@@ -42,10 +41,7 @@ def verificar(probar_imagen=False):
     if not url or not key or 'tu-proyecto' in url:
         print('ERROR: configure SUPABASE_URL y SUPABASE_KEY en backend/.env.')
         return 1
-    db = create_client(url, key, options=ClientOptions(
-        postgrest_client_timeout=httpx.Timeout(10.0),
-        auto_refresh_token=False, persist_session=False,
-    ))
+    db = app.get_supabase_client()
     tablas = {
         'categorias': 'id,nombre,activo',
         'productos': 'id,tamano,precio,activo,receta_version,especial',

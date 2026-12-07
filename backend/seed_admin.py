@@ -39,7 +39,7 @@ def main():
             raise SystemExit('No se creó el perfil. Revise la migración 003.')
     roles = sorted(set(usuario['roles']) | {'CLIENTE', 'ADMINISTRADOR'})
     db.table('usuarios').update({'roles': roles}).eq('id', usuario['id']).execute()
-    print('Administrador inicial configurado en Supabase Auth. Inicie sesión desde la aplicación.')
+    print(f'Administrador inicial configurado (perfil ID {usuario["id"]}). Inicie sesión desde la aplicación.')
 
 
 if __name__ == '__main__':

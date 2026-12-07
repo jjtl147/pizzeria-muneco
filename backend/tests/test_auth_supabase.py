@@ -13,6 +13,10 @@ import auth_supabase as auth
 
 class AuthTests(unittest.TestCase):
     def setUp(self):
+        captcha_desactivado = patch.dict(os.environ, {
+            'CAPTCHA_SITE_KEY': '', 'CAPTCHA_SECRET_KEY': ''})
+        captcha_desactivado.start()
+        self.addCleanup(captcha_desactivado.stop)
         self.client = app.app.test_client()
         self.db = MagicMock()
         self.profile = {'id': 8, 'nombre': 'Cliente', 'roles': ['CLIENTE']}

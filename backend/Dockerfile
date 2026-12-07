@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && mkdir -p /app/state \
     && chown app:app /app/state
 
-COPY --chown=app:app app.py auth_supabase.py captcha.py integrations.py telegram_bot.py ./
+COPY --chown=app:app app.py auth_supabase.py captcha.py integrations.py telegram_bot.py seed_admin.py ./
 USER app
 EXPOSE 5000
 
