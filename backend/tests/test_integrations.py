@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 import httpx
-from integrations import enviar_telegram, responder_asistente, notificar_insumos, notificar_pedido
+from integrations import enviar_telegram, responder_asistente, notificar_insumos, notificar_pedido, telegram_api
 
 
 def respuesta(datos, status=200):
@@ -41,6 +41,21 @@ class IntegracionesTests(unittest.TestCase):
             with self.assertLogs('integrations', level='WARNING') as mensajes:
                 self.assertFalse(enviar_telegram('Prueba'))
             self.assertNotIn('token-privado', str(mensajes.output))
+
+    def test_telegram_identifica_conflicto_sin_exponer_token(self):
+        with patch.dict(os.environ, {'TELEGRAM_BOT_TOKEN': 'token-privado'}), \
+             patch('integrations.httpx.post', return_value=SimpleNamespace(status_code=409)):
+            with self.assertRaisesRegex(RuntimeError, 'HTTP 409') as error:
+                telegram_api('getUpdates')
+            self.assertNotIn('token-privado', str(error.exception))
+
+    def test_telegram_identifica_timeout_sin_exponer_url(self):
+        fallo = httpx.ReadTimeout('https://api.telegram.org/bottoken-privado/getUpdates')
+        with patch.dict(os.environ, {'TELEGRAM_BOT_TOKEN': 'token-privado'}), \
+             patch('integrations.httpx.post', side_effect=fallo):
+            with self.assertRaisesRegex(RuntimeError, 'ReadTimeout') as error:
+                telegram_api('getUpdates')
+            self.assertNotIn('token-privado', str(error.exception))
 
     def test_asistente_sin_configuracion_no_consume_api(self):
         for datos in ({'ASSISTANT_ENABLED': '0'}, {'GROQ_API_KEY': ''}, {'GROQ_MODEL': ''}):

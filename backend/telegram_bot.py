@@ -151,8 +151,8 @@ def ejecutar(ruta_offset):
         try:
             actualizaciones = telegram_api('getUpdates', {'offset': offset, 'timeout': 25,
                 'limit': 20, 'allowed_updates': ['message']}, timeout=35)
-        except RuntimeError:
-            print('No se pudo recibir de Telegram. Reintentando en 5 segundos.')
+        except RuntimeError as error:
+            print(f'No se pudo recibir de Telegram: {error} Reintentando en 5 segundos.')
             time.sleep(5)
             continue
         if not isinstance(actualizaciones, list):

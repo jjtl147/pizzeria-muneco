@@ -35,19 +35,37 @@ def consultas_telegram_configuradas():
 
 
 def telegram_api(metodo, datos=None, timeout=10):
-    """Nunca propagar excepciones HTTP: las URL de Telegram contienen el token."""
+    """Informar el tipo de fallo sin exponer la URL, que contiene el token."""
     token = os.getenv('TELEGRAM_BOT_TOKEN', '').strip()
     if not token or metodo not in ('sendMessage', 'getUpdates', 'getWebhookInfo'):
         raise RuntimeError('Configure el bot de Telegram antes de continuar.')
     try:
         respuesta = httpx.post(f'https://api.telegram.org/bot{token}/{metodo}', json=datos or {}, timeout=timeout)
-        respuesta.raise_for_status()
-        contenido = respuesta.json()
-        if not contenido.get('ok'):
-            raise RuntimeError('Telegram no pudo completar la solicitud.')
-        return contenido.get('result')
+    except httpx.TimeoutException as error:
+        raise RuntimeError(f'Telegram agotó el tiempo de espera ({type(error).__name__}).') from None
+    except httpx.RequestError as error:
+        raise RuntimeError(f'Error de red con Telegram ({type(error).__name__}).') from None
     except Exception:
-        raise RuntimeError('No se pudo comunicar con Telegram. Revise la conexión y la configuración del bot.') from None
+        raise RuntimeError('No se pudo comunicar con Telegram.') from None
+    if respuesta.status_code != 200:
+        codigo = respuesta.status_code
+    else:
+        try:
+            contenido = respuesta.json()
+            if contenido.get('ok'):
+                return contenido.get('result')
+            codigo = contenido.get('error_code')
+        except (ValueError, TypeError, AttributeError):
+            raise RuntimeError('Telegram devolvió una respuesta no válida.') from None
+    if codigo == 409:
+        raise RuntimeError('Telegram respondió HTTP 409: otro receptor usa el bot o hay un webhook activo.')
+    if codigo in (401, 404):
+        raise RuntimeError('Telegram rechazó el token del bot (HTTP 401/404).')
+    if codigo == 429:
+        raise RuntimeError('Telegram limitó temporalmente las consultas (HTTP 429).')
+    if type(codigo) is int and 100 <= codigo <= 599:
+        raise RuntimeError(f'Telegram respondió HTTP {codigo}.')
+    raise RuntimeError('Telegram devolvió una respuesta no válida.')
 
 
 def enviar_telegram(texto):
