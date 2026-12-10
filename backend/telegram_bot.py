@@ -7,6 +7,7 @@ import argparse
 import fcntl
 import os
 from pathlib import Path
+import re
 import time
 
 from app import get_supabase_client, herramientas_asistente, mensajes_asistente
@@ -120,6 +121,14 @@ def guardar_offset(ruta, offset):
     temporal.replace(ruta)
 
 
+def ruta_offset_bot(ruta, identidad):
+    """Separar el seguimiento por bot sin guardar su token en disco."""
+    if (not isinstance(identidad, dict) or type(identidad.get('id')) is not int
+            or identidad['id'] <= 0):
+        raise RuntimeError('Telegram no devolvió un identificador de bot válido.')
+    return ruta.with_name(f'{ruta.name}-{identidad["id"]}')
+
+
 def identificar_chat():
     if not os.getenv('TELEGRAM_BOT_TOKEN', '').strip():
         raise RuntimeError('Guarda primero TELEGRAM_BOT_TOKEN en backend/.env.')
@@ -140,13 +149,19 @@ def identificar_chat():
 def ejecutar(ruta_offset):
     if not consultas_telegram_configuradas():
         raise RuntimeError('Falta configurar GroqCloud, Telegram o TELEGRAM_ADMIN_ID. Consulta ASISTENTE_TELEGRAM.md.')
+    identidad = telegram_api('getMe')
+    ruta_offset = ruta_offset_bot(ruta_offset, identidad)
     info = telegram_api('getWebhookInfo')
     if info and info.get('url'):
         raise RuntimeError('El bot tiene un webhook activo. Retíralo antes de usar este receptor por long polling.')
     offset = leer_offset(ruta_offset)
     bot = BotTelegram()
     fallos = 0
-    print('Receptor de Telegram iniciado para el chat privado configurado. Ctrl+C para detener.')
+    usuario = identidad.get('username')
+    nombre = ('@' + usuario if isinstance(usuario, str) and
+              re.fullmatch(r'[A-Za-z0-9_]{5,32}', usuario)
+              else f'ID {identidad["id"]}')
+    print(f'Receptor de Telegram iniciado para {nombre} y el chat privado configurado. Ctrl+C para detener.')
     while True:
         try:
             actualizaciones = telegram_api('getUpdates', {'offset': offset, 'timeout': 25,

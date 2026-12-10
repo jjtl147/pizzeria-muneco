@@ -95,8 +95,11 @@ apagada habrá que alojar también el receptor en una máquina disponible.
 
 No ejecutar dos receptores del mismo bot. El proceso detecta un receptor local
 existente y un webhook activo; no elimina webhooks automáticamente.
-Los archivos locales `.telegram.lock` y `.telegram-offset` no contienen claves y
-están ignorados por Git. El offset conserva el seguimiento entre reinicios. La
+Los archivos locales `.telegram.lock` y `.telegram-offset-<id_del_bot>` no
+contienen claves y están ignorados por Git. Cada bot conserva su propio
+seguimiento entre reinicios; al cambiar `TELEGRAM_BOT_TOKEN`, el receptor consulta
+`getMe` y usa el seguimiento del bot que corresponde al token. El antiguo archivo
+`.telegram-offset` queda sin uso. La
 conversación se guarda solo en memoria, expira a los treinta minutos y se pierde
 al detener el proceso. `/nueva` la limpia y `/ayuda` muestra el alcance.
 

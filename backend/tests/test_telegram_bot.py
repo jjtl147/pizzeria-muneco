@@ -120,15 +120,35 @@ class TelegramBotTests(unittest.TestCase):
     def test_receptor_confirma_offset_solo_despues_de_procesar(self):
         with TemporaryDirectory() as carpeta:
             ruta = Path(carpeta) / 'offset'
-            telegram_bot.guardar_offset(ruta, 42)
+            ruta_bot = telegram_bot.ruta_offset_bot(ruta, {'id': 99})
+            telegram_bot.guardar_offset(ruta_bot, 42)
             with patch('telegram_bot.telegram_api') as api, patch('telegram_bot.BotTelegram') as clase:
-                api.side_effect = [{}, [mensaje(update_id=41), mensaje(update_id=42)], KeyboardInterrupt()]
+                api.side_effect = [{'id': 99, 'username': 'Prueba_bot'}, {},
+                                   [mensaje(update_id=41), mensaje(update_id=42)], KeyboardInterrupt()]
                 clase.return_value.procesar.return_value = True
                 with self.assertRaises(KeyboardInterrupt):
                     telegram_bot.ejecutar(ruta)
                 clase.return_value.procesar.assert_called_once_with(mensaje(update_id=42))
-                self.assertEqual(telegram_bot.leer_offset(ruta), 43)
+                self.assertEqual(telegram_bot.leer_offset(ruta_bot), 43)
                 self.assertEqual(api.call_args_list[-1].args[1]['offset'], 43)
+
+    def test_cambiar_bot_no_hereda_offset_ni_reprocesa_el_anterior(self):
+        with TemporaryDirectory() as carpeta:
+            ruta = Path(carpeta) / 'offset'
+            ruta_viejo = telegram_bot.ruta_offset_bot(ruta, {'id': 101})
+            ruta_nuevo = telegram_bot.ruta_offset_bot(ruta, {'id': 202})
+            telegram_bot.guardar_offset(ruta, 999)  # Formato anterior compartido.
+            telegram_bot.guardar_offset(ruta_viejo, 700)
+            with patch('telegram_bot.telegram_api') as api, patch('telegram_bot.BotTelegram') as clase:
+                api.side_effect = [{'id': 202, 'username': 'Nuevo_bot'}, {},
+                                   [mensaje(update_id=1)], KeyboardInterrupt()]
+                clase.return_value.procesar.return_value = True
+                with self.assertRaises(KeyboardInterrupt):
+                    telegram_bot.ejecutar(ruta)
+                clase.return_value.procesar.assert_called_once_with(mensaje(update_id=1))
+                self.assertEqual(telegram_bot.leer_offset(ruta_nuevo), 2)
+                self.assertEqual(telegram_bot.leer_offset(ruta_viejo), 700)
+                self.assertEqual(telegram_bot.leer_offset(ruta), 999)
 
 
 if __name__ == '__main__':

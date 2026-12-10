@@ -37,7 +37,7 @@ def consultas_telegram_configuradas():
 def telegram_api(metodo, datos=None, timeout=10):
     """Informar el tipo de fallo sin exponer la URL, que contiene el token."""
     token = os.getenv('TELEGRAM_BOT_TOKEN', '').strip()
-    if not token or metodo not in ('sendMessage', 'getUpdates', 'getWebhookInfo'):
+    if not token or metodo not in ('sendMessage', 'getUpdates', 'getWebhookInfo', 'getMe'):
         raise RuntimeError('Configure el bot de Telegram antes de continuar.')
     try:
         respuesta = httpx.post(f'https://api.telegram.org/bot{token}/{metodo}', json=datos or {}, timeout=timeout)
